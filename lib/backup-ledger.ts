@@ -22,6 +22,7 @@ export type Tombstone = {
     | "micro_attempts"
     | "micro_sessions"
     | "purged_micro_attempt"
+    | "purged_mock_run"
     | "provider_key"
     | "source_documents";
   entityId: string;

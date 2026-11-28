@@ -108,7 +108,7 @@ export function ResponsePrompt({
       )}
       {prompt ? (
         <>
-          <h4>{prompt.title}</h4>
+          {prompt.title !== material.title && <h3>{prompt.title}</h3>}
           <p>{prompt.body}</p>
           {figureUrl && revision === (material.revision ?? 1) && <img className="question-figure" src={figureUrl} alt={t(lang, "题目辅助图表", "Supporting figure")} />}
           {material.file_kind?.startsWith("image/") && revision !== (material.revision ?? 1) && <p className="notice info">{t(lang, "历史版本图表暂不可加载，请保留草稿并打开当前题目后作答。", "The historical figure is unavailable. Keep your draft and open the current exercise before answering.")}</p>}

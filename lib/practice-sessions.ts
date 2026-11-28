@@ -2,6 +2,7 @@ import { hasQuestionAnswer } from "./question-progress";
 import type { Material, WorkspaceData } from "./types";
 
 export interface PracticeSessionState {
+  studyTaskId?: string;
   answerExposed?: boolean;
   runId: string;
   phase: "active" | "completed";
@@ -32,8 +33,11 @@ export const sessionLocalId = (materialId: string) => `practice:${materialId}`;
 export function hasListeningAudio(material: Material): boolean {
   return material.skill === "listening" && !!material.file_path && !!material.file_kind?.startsWith("audio/") && !material.tags.includes("listening-text");
 }
+export function canPractiseListening(material: Material): boolean {
+  return hasListeningAudio(material) || (material.tags.includes("listening-text") && !!material.transcript.trim() && material.questions.length > 0);
+}
 export function practiceMaterials(data: WorkspaceData): Material[] {
-  return data.materials.filter((m) => m.track === "academic" && (m.skill !== "listening" || hasListeningAudio(m)) && (
+  return data.materials.filter((m) => m.track === "academic" && (m.skill !== "listening" || canPractiseListening(m)) && (
     m.owner_id === data.profile.id || (m.visibility === "shared" && m.approval === "approved") ||
     data.shares.some((g) => g.target_type === "material" && g.target_id === m.id && g.recipient_id === data.profile.id && !g.revoked_at)
   ));

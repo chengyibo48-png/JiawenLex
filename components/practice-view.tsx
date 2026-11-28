@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { MicroTrainingView } from "./micro-training-view";
 import { ResponsePrompt } from "./response-prompt";
+import { MockExamView } from "./mock-exam-view";
+import { configuredTextFeedback, requestTextFeedback } from "./text-feedback";
+import { canPractiseListening } from "@/lib/practice-sessions";
+import { pendingPracticeTask } from "@/lib/learning-resume";
+import type { WritingDraft } from "@/lib/types";
 import { SpeakingReference } from "./speaking-reference";
 import { IntensiveListening } from "./intensive-listening";
 import { PracticeCatalog } from "./practice-catalog";
@@ -49,6 +54,9 @@ interface Props {
   actions: ViewActions;
   initialMaterialId: string | null;
   initialSkill: Skill;
+  initialArea?: "sets" | "micro" | "mock";
+  mockSessionId?: string;
+  studyTaskId?: string;
   onInitialConsumed: () => void;
 }
 
@@ -57,11 +65,14 @@ export function PracticeView({
   actions,
   initialMaterialId,
   initialSkill,
+  initialArea,
+  mockSessionId,
+  studyTaskId,
   onInitialConsumed,
 }: Props) {
   const lang = data.profile.language;
-  const [area, setArea] = useState<"sets" | "micro">(
-    actions.microTarget ? "micro" : "sets",
+  const [area, setArea] = useState<"sets" | "micro" | "mock">(
+    actions.microTarget ? "micro" : initialArea ?? "sets",
   );
   const microGuard = useRef<(() => Promise<boolean>) | null>(null);
   const microSlot = useRef<string | null>(null);
@@ -81,6 +92,7 @@ export function PracticeView({
   sessionActions.current = actions;
   const [skill, setSkill] = useState<Skill>(initialSkill);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const catalogScroll = useRef(0);
   const [mode, setMode] = useState<"practice" | "timed">("practice");
   const [mobilePane, setMobilePane] = useState<"passage" | "questions">(
     "questions",
@@ -88,12 +100,17 @@ export function PracticeView({
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [revealed, setRevealed] = useState<string[]>([]);
   const [finished, setFinished] = useState(false);
+  const [taskSaving, setTaskSaving] = useState(false);
+  const [resultTaskId, setResultTaskId] = useState<string>();
+  const [taskUpdateFailed, setTaskUpdateFailed] = useState(false);
   const [submissionNotice, setSubmissionNotice] = useState("");
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [audioReady,setAudioReady]=useState(false),[audioError,setAudioError]=useState(false),[audioReload,setAudioReload]=useState(0);
   const [figureUrl, setFigureUrl] = useState<string | null>(null);
-  useEffect(() => { window.scrollTo({ top: 0, left: 0 }); }, [selectedId]);
+  useEffect(() => {
+    window.scrollTo({ top: selectedId ? 0 : catalogScroll.current, left: 0 });
+  }, [selectedId]);
   const [recording, setRecording] = useState(false);
   const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
   const [recordedUrl, setRecordedUrl] = useState<string | null>(null);
@@ -127,7 +144,7 @@ export function PracticeView({
       const material = practiceMaterials(data).find(
         (item) => item.id === initialMaterialId,
       );
-      if (material && (material.skill!=="listening" || hasListeningAudio(material))) {
+      if (material && (material.skill!=="listening" || canPractiseListening(material))) {
         setArea("sets");
         setSkill(material.skill);
         responseVersion.current = null;
@@ -170,6 +187,10 @@ export function PracticeView({
     [selected?.id],
   );
   const savedSession = selected ? actions.sessions.get(selected.id) : undefined;
+  const requestedTask = selected ? pendingPracticeTask(data, selected, studyTaskId) : undefined;
+  const sessionTask = selected && savedSession?.state.phase === "active"
+    ? pendingPracticeTask(data, selected, savedSession.state.studyTaskId) : undefined;
+  const objectiveTask = sessionTask ?? requestedTask;
   const questionState =
     savedSession && (savedSession.state.phase === "active" || finished)
       ? savedSession.state
@@ -224,7 +245,7 @@ export function PracticeView({
     const row = actions.sessions.get(selected.id);
     actions.sessions.update(
       selected,
-      row?.state.phase === "active" ? patch : { ...freshState!, ...patch },
+      { ...(row?.state.phase === "active" ? {} : freshState!), ...patch, ...(objectiveTask ? { studyTaskId: objectiveTask.id } : {}) },
     );
   }
   function currentElapsed() {
@@ -247,7 +268,11 @@ export function PracticeView({
     saveDemo: (row) => actions.upsert("writing_drafts", "drafts", row),
     onCloudSaved: actions.acceptDraft,
     sourceRevision: responseRevision,
+    initialStudyTaskId: requestedTask?.id,
   });
+  const writingTask = selected?.skill === "writing" ? pendingPracticeTask(data, selected, draft.studyTaskId) : undefined;
+  const activeTask = selected?.skill === "writing" ? writingTask : objectiveTask;
+  const resultTask = selected ? pendingPracticeTask(data, selected, resultTaskId) : undefined;
   if (selected?.skill === "writing" && draft.sourceRevision)
     responseRevision = draft.sourceRevision;
   const writingText = draft.body,
@@ -317,6 +342,7 @@ export function PracticeView({
     return draft.canLeave(leaveMessage, failureMessage, reason !== "logout");
   }
   useEffect(() => {
+    if (area === "mock") return;
     actions.registerPracticeGuard(canLeavePractice, area === "micro" ? microSlot.current : selected?.id ?? null);
     return () => actions.registerPracticeGuard(null);
   });
@@ -396,6 +422,10 @@ export function PracticeView({
 
   useEffect(() => {
     setAudioUrl(null);setAudioReady(false);setAudioError(false);
+    if (demoMode && !actions.client && selected?.file_kind?.startsWith("audio/") && selected.file_path?.startsWith("/mock-demo/")) {
+      setAudioUrl(selected.file_path);
+      return;
+    }
     if (
       !selected?.file_path ||
       !selected.file_kind?.startsWith("audio") ||
@@ -443,13 +473,31 @@ export function PracticeView({
   }, []);
 
   async function selectMaterial(material: Material) {
-    if(material.skill==="listening"&&!hasListeningAudio(material)){actions.notify(t(lang,"这份资料没有配套录音，请在资料库查看。","This material has no recording. Open it in the library."));return;}
+    if(material.skill==="listening"&&!canPractiseListening(material)){actions.notify(t(lang,"这份资料没有配套录音，请在资料库查看。","This material has no recording. Open it in the library."));return;}
     if (!(await canLeavePractice())) return;
+    const task = data.tasks.find(row => row.id === studyTaskId && row.owner_id === data.profile.id && row.status === "todo");
+    if (task && task.skill === material.skill && task.material_id && task.material_id !== material.id) {
+      if (!window.confirm(t(lang, "将所选题组设为此计划任务的新资料？", "Use this set as the replacement material for the task?"))) return;
+      try {
+        const patch = { material_id: material.id, latest_attempt_id: null };
+        if (actions.client) {
+          const result = await actions.client.from("study_tasks").update(patch).eq("id", task.id).eq("owner_id", task.owner_id)
+            .eq("status", "todo").eq("material_id", task.material_id).select("*").maybeSingle();
+          if (result.error || !result.data) throw new Error(t(lang, "计划任务已变化，请刷新。", "The task changed. Refresh and try again."));
+          actions.acceptTask?.(result.data);
+        } else await actions.upsert("study_tasks", "tasks", { ...task, ...patch });
+      } catch (cause) {
+        actions.notify(cause instanceof Error ? cause.message : t(lang, "无法换题，请重试。", "Could not replace the material. Retry."));
+        return;
+      }
+    }
+    catalogScroll.current = window.scrollY;
     attemptId.current = null;
     feedbackCache.current = null;
     setIntensive(false);
     setSessionReady(false);
     setSelectedId(material.id);
+    actions.recordPracticeLocation({ area: "sets", skill: material.skill, material: material.id, task: studyTaskId });
     setFeedbackNotice(null);
     setSkill(material.skill);
     setMode("practice");
@@ -527,6 +575,8 @@ export function PracticeView({
   }
 
   async function saveAttempt(attempt: Attempt) {
+    setResultTaskId(activeTask?.id);
+    setTaskUpdateFailed(false);
     if (
       (attempt.skill === "reading" || attempt.skill === "listening") &&
       actions.client &&
@@ -575,6 +625,29 @@ export function PracticeView({
     actions.notify(
       t(lang, "练习已保存到个人记录", "Practice saved to your history"),
     );
+  }
+
+  async function updateLinkedTask(attempt: string, done = false, task = activeTask) {
+    if (!task) return;
+    setTaskSaving(true);
+    try {
+      const patch = { latest_attempt_id: attempt, ...(done ? { status: "done" as const } : {}) };
+      if (actions.client) {
+        const pending = actions.client.from("study_tasks").update(patch).eq("id", task.id)
+          .eq("owner_id", data.profile.id).eq("status", "todo");
+        const response = await (task.latest_attempt_id ? pending.eq("latest_attempt_id", task.latest_attempt_id)
+          : pending.is("latest_attempt_id", null)).select("*").maybeSingle();
+        if (response.error) throw response.error;
+        if (response.data) actions.acceptTask?.(response.data);
+        else { await actions.refresh(); throw new Error("Study task changed"); }
+      } else {
+        await actions.upsert("study_tasks", "tasks", { ...task, ...patch });
+      }
+      if (done) actions.notify(t(lang, "任务已完成", "Task completed"));
+      setTaskUpdateFailed(false);
+    } catch {
+      setTaskUpdateFailed(true);
+    } finally { setTaskSaving(false); }
   }
 
   async function finishQuestions() {
@@ -627,6 +700,7 @@ export function PracticeView({
         purged_at: null,
       };
       await saveAttempt(attempt);
+      await updateLinkedTask(attempt.id);
       await actions.sessions
         .complete(selected)
         .catch(() =>
@@ -658,29 +732,14 @@ export function PracticeView({
   async function requestFeedback(text: string, material: Material, kind: "writing" | "speaking"): Promise<Feedback | null> {
     setFeedbackNotice(null);
     if (!data.profile.ai_enabled || !actions.client) return null;
-    let config: { text: boolean; provider: "deepseek" | "qwen"; workspaceId: string; textUpdatedAt: string };
     try {
-      config = await apiFetch(actions.client, "/api/ai/config") as typeof config;
-      if (!config.text) throw new Error(t(lang, "请先在设置中保存文本服务密钥。", "Save a text provider key in settings first."));
-    } catch (error) { notifyFeedbackFailure(error); return null; }
-    const expectedConfig = { provider: config.provider, workspaceId: config.workspaceId, updatedAt: config.textUpdatedAt };
-    const cacheKey = JSON.stringify([material.id, material.revision, material.prompt, kind, text, expectedConfig, lang]);
-    if (feedbackCache.current?.key === cacheKey) return feedbackCache.current.feedback;
-    const provider = config.provider === "qwen" ? t(lang, "阿里云百炼 Qwen", "Alibaba Cloud Model Studio Qwen") : "DeepSeek";
-    if (!window.confirm(t(lang, "题目和你的作答将发送给 " + provider + "，可能产生费用。继续？", "The prompt and your answer will be sent to " + provider + " and may incur a charge. Continue?"))) return null;
-    const payload = { skill: kind, prompt: material.prompt, answer: text, overrideBudget: false, expectedConfig };
-    const send = async (overrideBudget: boolean) => {
-      const response = await apiFetch(actions.client, "/api/ai/feedback", { method: "POST", body: JSON.stringify({ ...payload, overrideBudget }) }) as { feedback: Feedback; budgetNearlyUsed?: boolean };
-      if (response.budgetNearlyUsed) actions.notify(t(lang, "本月 AI 费用估算已接近预算", "This month's AI estimate is near your budget"));
-      feedbackCache.current = { key: cacheKey, feedback: response.feedback };
-      return response.feedback;
-    };
-    try { return await send(false); }
-    catch (error) {
-      if (error instanceof Error && error.message === "budget_confirmation_required") {
-        if (!window.confirm(t(lang, "本月 AI 用量已达到预算。仍要进行这一次调用？", "Your monthly AI estimate reached the budget. Continue with this call?"))) return null;
-        try { return await send(true); } catch (retryError) { notifyFeedbackFailure(retryError); return null; }
-      }
+      const expectedConfig = await configuredTextFeedback(actions.client, lang);
+      const cacheKey = JSON.stringify([material.id, material.revision, material.prompt, kind, text, expectedConfig, lang]);
+      if (feedbackCache.current?.key === cacheKey) return feedbackCache.current.feedback;
+      const result = await requestTextFeedback(actions, lang, kind, material.prompt, text, expectedConfig);
+      if (result) feedbackCache.current = { key: cacheKey, feedback: result };
+      return result;
+    } catch (error) {
       notifyFeedbackFailure(error); return null;
     }
   }
@@ -700,6 +759,7 @@ export function PracticeView({
     submissionLock.current = true;
     setBusy(true);
     try {
+      const draftAtSubmission = await draft.submittedDraft();
       const source = await responseSource();
       const result = await requestFeedback(writingText, source, "writing");
       setFeedback(result);
@@ -723,6 +783,20 @@ export function PracticeView({
         purged_at: null,
       };
       await saveAttempt(attempt);
+      await updateLinkedTask(attempt.id);
+      if (draftAtSubmission && draftAtSubmission.body === writingText && draftAtSubmission.submitted_version !== draftAtSubmission.version) {
+        try {
+          if (actions.client) {
+            const result = await apiFetch(actions.client, "/api/drafts", { method: "PATCH",
+              body: JSON.stringify({ attemptId: attempt.id, version: draftAtSubmission.version }) }) as { draft?: WritingDraft };
+            if (result.draft?.id) actions.acceptDraft(result.draft);
+          } else {
+            actions.acceptDraft({ ...draftAtSubmission, submitted_version: draftAtSubmission.version });
+          }
+        } catch {
+          setSubmissionNotice(t(lang, "作答已保存，暂未更新草稿状态。", "Your response was saved. The draft status could not be updated."));
+        }
+      }
       setFeedback(result);
       setSubmittedText(attempt.answer_body?.essay ?? "");
     } catch (error) {
@@ -1024,6 +1098,7 @@ export function PracticeView({
         purged_at: null,
       };
       await saveAttempt(attempt);
+      await updateLinkedTask(attempt.id);
       setFeedback(result);
       setManualTranscript(transcript);
       if (path && !saveRecording && actions.client)
@@ -1083,9 +1158,11 @@ export function PracticeView({
             className={area === "sets" ? "active" : ""}
             onClick={() =>
               void (async () => {
+                if (area === "mock") { actions.openPractice(null, skill); return; }
                 if (!(await canLeavePractice())) return;
                 actions.clearMicroTarget();
                 setArea("sets");
+                actions.recordPracticeLocation({ area: "sets", skill });
               })()
             }
           >
@@ -1093,12 +1170,14 @@ export function PracticeView({
           </button>
           <button
             className={area === "micro" ? "active" : ""}
-            onClick={() => setArea("micro")}
+            onClick={() => { if (area === "mock") actions.openMicroTraining(); else { setArea("micro"); actions.recordPracticeLocation({ area: "micro" }); } }}
           >
             {t(lang, "微训练", "Micro training")}
           </button>
+          <button className={area === "mock" ? "active" : ""} onClick={() => actions.openMock()}>{t(lang, "模考", "Mock exams")}</button>
         </div>
       )}
+      {!selected && area === "mock" && <MockExamView data={data} actions={actions} sessionId={mockSessionId} />}
       {!selected && area === "micro" && (
         <MicroTrainingView
           data={data}
@@ -1110,14 +1189,15 @@ export function PracticeView({
           }}
         />
       )}
-      {!selected && area === "sets" && (
-        <PracticeCatalog
+      {area === "sets" && (
+        <div hidden={!!selected}><PracticeCatalog
+          catalogVisible={!selected}
           data={data}
           actions={actions}
           skill={skill}
-          onSkill={setSkill}
+          onSkill={(next) => { setSkill(next); actions.recordPracticeLocation({ area: "sets", skill: next, task: studyTaskId }); }}
           onSelect={(material) => void selectMaterial(material)}
-        />
+        /></div>
       )}
       {selected && (
         <>
@@ -1129,6 +1209,7 @@ export function PracticeView({
                   if (!(await canLeavePractice())) return;
                   setSelectedId(null);
                   setFinished(false);
+                  actions.recordPracticeLocation({ area: "sets", skill });
                 })()
               }
             >
@@ -1376,8 +1457,14 @@ export function PracticeView({
           {selected.skill === "writing" && (
             <div className="writing-grid">
               <section className="card writing-prompt">
-                <span className="eyebrow">WRITING PROMPT</span>
-                <h3>{selected.title}</h3>
+                {draft.ready && (draft.studyTaskId || (requestedTask && draft.body.trim())) && <div className="notice info">
+                  {writingTask ? <p>{t(lang, "草稿任务", "Draft task")} · {writingTask.title}</p> :
+                    draft.studyTaskId && <p>{t(lang, "原任务已不可用，仍可继续写作。", "The original task is unavailable. You can keep writing.")}</p>}
+                  {requestedTask && requestedTask.id !== writingTask?.id && draft.body.trim() && <button className="button secondary small" disabled={busy || finished}
+                    onClick={() => {
+                      if (window.confirm(t(lang, "将这份草稿关联到「" + requestedTask.title + "」？", "Link this draft to “" + requestedTask.title + "”?"))) draft.bindTask(requestedTask.id);
+                    }}>{t(lang, "关联到 " + requestedTask.title, "Link to " + requestedTask.title)}</button>}
+                </div>}
                 <ResponsePrompt
                   material={selected}
                   revision={responseRevision}
@@ -1505,7 +1592,7 @@ export function PracticeView({
                     {writingText.trim()
                       ? writingText.trim().split(/\s+/).length
                       : 0}{" "}
-                    {t(lang, "词", "words")}
+                    {t(lang, "词", "words")} / {/task\s*1\b/i.test(selected.title + " " + selected.question_type) ? 150 : 250} {t(lang, "词（最低要求）", "words minimum")}
                   </span>
                   <button
                     className="button primary"
@@ -1526,8 +1613,6 @@ export function PracticeView({
           {selected.skill === "speaking" && (
             <div className="speaking-grid">
               <section className="card speaking-prompt">
-                <span className="eyebrow">SPEAKING PROMPT</span>
-                <h3>{selected.title}</h3>
                 <ResponsePrompt
                   material={selected}
                   revision={responseRevision}
@@ -1675,7 +1760,8 @@ export function PracticeView({
               >
                 {t(lang, selected.skill === "reading" || selected.skill === "listening" ? "进入错题复盘" : "查看反馈与自评", selected.skill === "reading" || selected.skill === "listening" ? "Review answers" : "Feedback & self-assessment")}
                 <ArrowRight size={16} />
-              </button><button className="button secondary" onClick={()=>actions.setView("today")}>{t(lang,"返回今天","Back to Today")}</button>
+              </button>{resultTask && <button className="button primary" disabled={taskSaving} onClick={() => { if (attemptId.current) void updateLinkedTask(attemptId.current, true, resultTask); }}>{t(lang, "标记任务完成", "Mark task complete")}</button>}<button className="button secondary" onClick={()=>actions.setView("today")}>{t(lang,"返回今天","Back to Today")}</button>
+              {taskUpdateFailed && <p role="alert">{t(lang, "作答已保存，计划暂未更新。", "Your response was saved. The plan could not be updated.")}{resultTask && <button type="button" className="text-link" disabled={taskSaving} onClick={() => { if (attemptId.current) void updateLinkedTask(attemptId.current, false, resultTask); }}>{t(lang, "重试关联任务", "Retry linking the task")}</button>}</p>}
             </section>
           )}
           {submissionNotice && <p className="learning-message" role="status">{submissionNotice}</p>}

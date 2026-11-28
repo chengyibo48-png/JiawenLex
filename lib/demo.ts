@@ -1,4 +1,6 @@
 import type { WorkspaceData } from "./types";
+import { demoMockPapers } from "./demo-mock";
+import mockContent from "./demo-mock-content.json" with { type: "json" };
 
 const now = new Date();
 const iso = now.toISOString();
@@ -10,6 +12,7 @@ const week = monday.toISOString().slice(0, 10);
 export const DEMO_USER = "demo-user";
 
 export function initialDemoData(): WorkspaceData {
+  const listening = demoMockPapers[0].stages[0].parts[0];
   return {
     profile: {
       id: DEMO_USER, display_name: "嘉文", role: "admin", status: "active", onboarded: true, track: "academic",
@@ -51,6 +54,13 @@ export function initialDemoData(): WorkspaceData {
         passage: "", transcript: "", questions: [], tags: ["地点", "生活"],
         source_title: "JiawenLex 自创示例", source_url: "", license_name: "自创示例，仅供演示",
         file_path: null, file_name: null, file_kind: null, created_at: iso,
+      },
+      {
+        id: "sample-listening", owner_id: DEMO_USER, visibility: "shared", approval: "approved",
+        title: listening.title, skill: "listening", track: "academic", question_type: "表格填空",
+        prompt: listening.prompt, passage: "", transcript: mockContent.listening[0].script, questions: listening.questions,
+        tags: ["预约", "原创演示"], source_title: "JiawenLex 自创示例", source_url: "",
+        license_name: "自创示例，仅供演示", file_path: listening.asset ?? null, file_name: "listening-1.mp3", file_kind: "audio/mpeg", created_at: iso,
       },
     ],
     words: [

@@ -36,6 +36,7 @@ export interface Profile {
 }
 
 export interface StudyTask {
+  latest_attempt_id?: string | null;
   review_attempt_id?: string | null;
   question_id?: string | null;
   id: string;
@@ -166,6 +167,8 @@ export interface VocabularyWord {
 }
 
 export interface WritingDraft {
+  study_task_id?: string | null;
+  submitted_version?: number | null;
   material_revision?: number;
   id: string;
   owner_id: string;
@@ -208,6 +211,7 @@ export interface UsageRecord {
 }
 
 export interface WorkspaceData {
+  localWritingDrafts?: WritingDraft[];
   wordsLoaded?: boolean;
   wordDueCount?: number;
   microDrafts?: WritingDraft[];

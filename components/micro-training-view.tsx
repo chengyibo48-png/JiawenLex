@@ -67,6 +67,7 @@ export function MicroTrainingView({
   async function choose(unit: MicroUnit) {
     if (guard.current && !(await guard.current())) return;
     setKey(unit.key);
+    actions.recordPracticeLocation({ area: "micro", topic: topic || undefined, unit: unit.key });
   }
   return (
     <div className="page-stack">
@@ -90,6 +91,7 @@ export function MicroTrainingView({
               void (async () => {
                 if (guard.current && !(await guard.current())) return;
                 setKey(null);
+                actions.recordPracticeLocation({ area: "micro", topic: topic || undefined });
               })()
             }
           >

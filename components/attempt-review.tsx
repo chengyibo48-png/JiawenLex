@@ -12,6 +12,7 @@ import { isCorrectAnswer, isGradableQuestion, localDate, startOfWeek } from "@/l
 import type { Attempt, Question, WorkspaceData, VocabularyWord, StudyTask } from "@/lib/types";
 import type { VocabularySource, ReviewNote } from "@/lib/review";
 import type { ViewActions } from "./views";
+import { hasQuestionAnswer } from "@/lib/question-progress";
 import { InlineMessage } from "./learning-ui";
 import { t } from "./workspace";
 export function AttemptReviewPanel({
@@ -65,12 +66,12 @@ export function AttemptReviewPanel({
         )}
       </p>
     );
-  const wrong = review.snapshot.questions.filter(
-    (q) => isGradableQuestion(q) && !isCorrectAnswer(q, attempt.answer_body?.[q.id] ?? ""),
-  );
+  const unanswered = review.snapshot.questions.filter(q => !hasQuestionAnswer(attempt.answer_body?.[q.id], q));
+  const wrong = review.snapshot.questions.filter(q =>
+    isGradableQuestion(q) && !unanswered.includes(q) && !isCorrectAnswer(q, attempt.answer_body?.[q.id] ?? ""));
   const questions = review.snapshot.questions.filter(
     (q) =>
-      filter === "all" || wrong.includes(q) || review.flagged.includes(q.id) || !isGradableQuestion(q),
+      filter === "all" || wrong.includes(q) || unanswered.includes(q) || review.flagged.includes(q.id) || !isGradableQuestion(q),
   );
   return (
     <section className="review-workbench">
@@ -80,7 +81,7 @@ export function AttemptReviewPanel({
           <p className="muted small">
             {kindLabel(attempt.learning_kind, lang)} ·{" "}
             {Math.ceil(attempt.duration_seconds / 60)} min · {wrong.length}{" "}
-            {t(lang, "道错题", "incorrect")}
+            {t(lang, "题答错", "incorrect")} · {unanswered.length} {t(lang, "题漏答", "unanswered")} · {review.flagged.length} {t(lang, "题标记", "flagged")}
             {review.snapshot.questions.some(q=>!isGradableQuestion(q)) && <> · {review.snapshot.questions.filter(q=>!isGradableQuestion(q)).length} {t(lang,"题未判分或待核验","unscored or pending verification")}</>}
           </p>
         </div>
@@ -106,7 +107,7 @@ export function AttemptReviewPanel({
               setFilter("priority");
             }}
           >
-            {t(lang, "错题与标记", "Errors & flags")}
+            {t(lang, "待处理", "Needs review")}
           </button>
           <button
             className={filter === "all" ? "active" : ""}
@@ -394,6 +395,8 @@ function QuestionReview({
     ["other", "其他", "Other"],
   ];
   const scheduled = data.tasks.find(task => task.owner_id === data.profile.id && task.review_attempt_id === review.id && task.question_id === q.id && task.status === "todo");
+  const rawAnswer = attempt.answer_body?.[q.id] ?? "";
+  const answered = hasQuestionAnswer(rawAnswer, q);
   return (
     <article className="question-review" id={`review-${attempt.id}-${q.id}`}>
       <div className="card-top">
@@ -401,11 +404,12 @@ function QuestionReview({
           {position}. {q.prompt}
         </strong>
         <span className="soft-tag">
-          {!isGradableQuestion(q)
+          {!answered ? t(lang, "漏答", "Unanswered")
+            : !isGradableQuestion(q)
             ? t(lang, "不自动判分", "Not automatically scored")
-            : isCorrectAnswer(q, attempt.answer_body?.[q.id] ?? "")
+            : isCorrectAnswer(q, rawAnswer)
             ? t(lang, "正确", "Correct")
-            : t(lang, "待复盘", "Review")}
+            : t(lang, "答错", "Incorrect")}
           {review.flagged.includes(q.id)
             ? t(lang, " · 已标记", " · Flagged")
             : ""}
@@ -499,7 +503,7 @@ function QuestionReview({
         <div>
           <dt>{t(lang, "你的答案", "Your answer")}</dt>
           <dd>
-            {attempt.answer_body?.[q.id] || t(lang, "未作答", "Unanswered")}
+            {answered ? rawAnswer : t(lang, "未作答", "Unanswered")}
           </dd>
         </div>
         <div>

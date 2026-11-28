@@ -259,7 +259,12 @@ async function restoreFiles() {
       : client.from("practice_attempts").select("id").eq("recording_path", destination).eq("saved_recording", true).is("purged_at", null).gte("submitted_at", new Date(Date.now() - 365 * 86400000).toISOString()).limit(1);
     const { data, error } = await query;
     if (error) throw error;
-    if (!data?.length) continue;
+    if (!data?.length) {
+      if (file.bucket !== "study-audio") continue;
+      const mock = await client.from("mock_recordings").select("run_id").eq("storage_path", destination).limit(1);
+      if (mock.error) throw mock.error;
+      if (!mock.data?.length) continue;
+    }
     const bytes = validateBytes(await get(file.objectKey), file);
     const { error: uploadError } = await client.storage.from(file.bucket).upload(destination, bytes, { upsert: true, contentType: file.contentType });
     if (uploadError) throw uploadError;

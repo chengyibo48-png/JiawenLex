@@ -54,7 +54,7 @@ test("Local PostgreSQL migration and V1 access controls", async (t) => {
       await pg.query("insert into auth.users(id,email,raw_user_meta_data) values ($1,$2,$3)", [id, name + "@example.invalid", JSON.stringify({ invite_code: fixtureInvite, display_name: name })]);
     }
     await t.test("Original archive and correction rows are service API only", async () => {
-      for (const table of ["member_presence", "source_documents", "source_upload_sessions", "source_parse_batches", "source_review_candidates", "source_import_tokens", "question_error_reports", "source_rights_audit"]) {
+      for (const table of ["member_presence", "source_documents", "source_upload_sessions", "source_parse_batches", "source_review_candidates", "source_import_tokens", "question_error_reports", "source_rights_audit", "mock_papers", "mock_runs", "mock_recordings"]) {
         const result = await pg.query(
           "select has_table_privilege('anon',$1,'select') as anon_read, has_table_privilege('authenticated',$1,'select') as member_read, has_table_privilege('authenticated',$1,'insert') as member_insert, has_table_privilege('authenticated',$1,'update') as member_update, has_table_privilege('authenticated',$1,'delete') as member_delete",
           ["public." + table],
@@ -63,6 +63,49 @@ test("Local PostgreSQL migration and V1 access controls", async (t) => {
           anon_read: false, member_read: false, member_insert: false, member_update: false, member_delete: false,
         });
       }
+    });
+    await t.test("Writing draft associations are owner scoped and a later edit survives submission marking", async () => {
+      await pg.exec("begin");
+      try {
+        await pg.query("insert into public.materials(id,owner_id,title,skill) values ($1,$2,'Essay','writing')", [newId, owner]);
+        await pg.query("insert into public.study_tasks(id,owner_id,week_start,planned_date,skill,title,minutes,status,source,material_id) values ($1,$2,$5,$5,'writing','A',30,'todo','rule',$4), ($3,$6,$5,$5,'writing','Foreign',30,'todo','rule',$4)", [taskId, owner, session, newId, planWeek, recipient]);
+        await pg.query("insert into public.writing_drafts(owner_id,material_id,material_revision,body,version) values ($1,$2,1,'Original essay',1)", [owner, newId]);
+        await denied(pg, () => pg.query("update public.writing_drafts set study_task_id=$1 where owner_id=$2", [session, owner]), /does not belong/);
+        await pg.query("update public.writing_drafts set study_task_id=$1 where owner_id=$2", [taskId, owner]);
+        const attempt = (await pg.query("insert into public.practice_attempts(owner_id,material_id,material_revision,skill,mode,answer_body) values ($1,$2,1,'writing','practice','{\"essay\":\"Original essay\"}') returning id", [owner, newId])).rows[0];
+        const mark = (member, version) => pg.query("select public.mark_writing_draft_submitted($1,$2,$3) draft", [member, attempt.id, version]);
+        assert.equal((await mark(recipient, 1)).rows[0].draft, null);
+        assert.equal((await mark(owner, 1)).rows[0].draft.study_task_id, taskId);
+        await pg.query("update public.writing_drafts set body='Newer edit',version=2 where owner_id=$1", [owner]);
+        assert.equal((await mark(owner, 1)).rows[0].draft, null);
+        assert.equal((await mark(owner, 2)).rows[0].draft, null);
+        const draft = (await pg.query("select * from public.writing_drafts where owner_id=$1", [owner])).rows[0];
+        assert.equal(draft.body, "Newer edit");
+        assert.equal(draft.submitted_version, 1);
+      } finally { await pg.exec("rollback"); }
+    });
+    await t.test("Mock runs allow one active session per owner and purge only personal response detail", async () => {
+      await pg.exec("begin");
+      try {
+        await pg.query("insert into public.mock_papers(id,title,kind,parts) values ($1,'Local test','speaking','[]')", [newId]);
+        const insert = `insert into public.mock_runs(id,owner_id,paper_id,state,paper_snapshot,status)
+          values ($1,$2,$3,'{"kind":"speaking","status":"active","answers":{"mock":"private"},"flags":["mock"],"scores":{"part":{"correct":1}}}','{"stages":[{}]}','active')`;
+        await pg.query(insert, [taskId, owner, newId]);
+        await denied(pg, () => pg.query(insert, [session, owner, newId]), /mock_runs_one_active_per_owner/);
+        await pg.query(insert, [session, recipient, newId]);
+        await denied(pg, () => pg.query("insert into public.mock_recordings values ($1,0,$2)", [taskId, owner + "/x.webm"]), /available speaking mock/);
+        await pg.query("update public.mock_runs set status='completed',state=jsonb_set(state,'{status}','\"completed\"') where id=$1", [taskId]);
+        await denied(pg, () => pg.query("insert into public.mock_recordings values ($1,0,$2)", [taskId, recipient + "/x.webm"]), /available speaking mock/);
+        await pg.query("insert into public.mock_recordings values ($1,0,$2)", [taskId, owner + "/x.webm"]);
+        await pg.query("select public.purge_mock_run($1)", [taskId]);
+        const result = (await pg.query("select state,paper_snapshot,purged_at from public.mock_runs where id=$1", [taskId])).rows[0];
+        assert.deepEqual(result.state.answers, {});
+        assert.deepEqual(result.state.flags, []);
+        assert.equal(result.state.scores.part.correct, 1);
+        assert.deepEqual(result.paper_snapshot.stages, []);
+        assert.ok(result.purged_at);
+        assert.equal((await pg.query("select * from public.mock_recordings where run_id=$1", [taskId])).rows.length, 0);
+      } finally { await pg.exec("rollback"); }
     });
     await t.test("Rights decisions retain immutable declarations and roll back together with their document", async () => {
       await pg.exec("begin");

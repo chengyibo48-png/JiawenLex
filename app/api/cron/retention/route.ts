@@ -12,7 +12,7 @@ export async function GET(request: Request) {
     const started = Date.now();
     const cutoff = new Date(started - 365 * 86400000).toISOString();
     const tempCutoff = new Date(started - 86400000).toISOString();
-    const counts = { purged: 0, draftsPurged: 0, sessionsPurged: 0, microPurged: 0, microDraftsPurged: 0, jobsPurged: 0, temporaryAudioPurged: 0, orphanAudioPurged: 0 };
+    const counts = { purged: 0, draftsPurged: 0, sessionsPurged: 0, microPurged: 0, microDraftsPurged: 0, mockPurged: 0, jobsPurged: 0, temporaryAudioPurged: 0, orphanAudioPurged: 0 };
     let moreInBatch = false;
     const respond = (partial = false) => NextResponse.json({ ...counts, partial: partial || moreInBatch }, { headers: { "Cache-Control": "no-store" } });
     // Stop between records before the hosting deadline. Each operation remains retryable.
@@ -20,7 +20,10 @@ export async function GET(request: Request) {
     const audioReferenced = async (path: string) => {
       const result = await admin.from("practice_attempts").select("id").eq("recording_path", path).limit(1);
       if (result.error) throw result.error;
-      return !!result.data?.length;
+      if (result.data?.length) return true;
+      const mock = await admin.from("mock_recordings").select("run_id").eq("storage_path", path).limit(1);
+      if (mock.error) throw mock.error;
+      return !!mock.data?.length;
     };
     const removeAudio = async (path: string) => {
       const result = await admin.storage.from("study-audio").remove([path]);
@@ -65,6 +68,20 @@ export async function GET(request: Request) {
       const result = await admin.from("micro_attempts").update({ answer_body: null, self_review: null, unit_snapshot: null, purged_at: new Date().toISOString() }).eq("id", row.id).is("purged_at", null).select("id");
       if (result.error) throw result.error;
       counts.microPurged += result.data?.length ?? 0;
+    }
+    if (timeUp()) return respond(true);
+    const mocks = await admin.from("mock_runs").select("id,owner_id").is("purged_at", null).lt("updated_at", cutoff).order("updated_at").limit(25);
+    if (mocks.error) throw mocks.error;
+    moreInBatch ||= mocks.data.length === 25;
+    for (const row of mocks.data) {
+      if (timeUp()) return respond(true);
+      await recordTombstone({ entity: "purged_mock_run", entityId: row.id, ownerId: row.owner_id, at: new Date().toISOString() });
+      const recordings = await admin.from("mock_recordings").select("storage_path").eq("run_id", row.id);
+      if (recordings.error) throw recordings.error;
+      for (const clip of recordings.data) await removeAudio(clip.storage_path);
+      const result = await admin.rpc("purge_mock_run", { run_id: row.id });
+      if (result.error) throw result.error;
+      counts.mockPurged++;
     }
     if (timeUp()) return respond(true);
     const jobs = await admin.from("transcription_jobs").select("id,audio_path").lt("created_at", cutoff).order("created_at").limit(25);

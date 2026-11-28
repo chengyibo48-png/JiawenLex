@@ -16,18 +16,22 @@ import type { ViewActions } from "./views";
 import { MaterialGroups, materialPath } from "./material-organization";
 import { t } from "./workspace";
 
+type CatalogFilters = { grouped: boolean; collection: string; search: string; type: string; tag: string; status: string; origin: string; page: number };
+
 export function PracticeCatalog({
   data,
   actions,
   skill,
   onSkill,
   onSelect,
+  catalogVisible = true,
 }: {
   data: WorkspaceData;
   actions: ViewActions;
   skill: Skill;
   onSkill: (skill: Skill) => void;
   onSelect: (material: Material) => void;
+  catalogVisible?: boolean;
 }) {
   const lang = data.profile.language;
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -38,19 +42,35 @@ export function PracticeCatalog({
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
-  const [grouped, setGrouped] = useState(false);
-  const [collection, setCollection] = useState("");
-  const [search, setSearch] = useState("");
-  const [type, setType] = useState("");
-  const [tag, setTag] = useState("");
-  const [status, setStatus] = useState("all");
-  const [origin,setOrigin]=useState("");
-
-  const [page, setPage] = useState(1);
-  useEffect(() => setPage(1), [skill, search, type, tag, status, origin, collection]);
+  const [initial] = useState<Partial<CatalogFilters>>(() => {
+    if (typeof window === "undefined") return {};
+    const saved = window.history.state?.jiawenlexCatalog;
+    return saved?.owner === data.profile.id && saved.skill === skill ? saved.filters : {};
+  });
+  const [grouped, setGrouped] = useState(initial.grouped ?? false);
+  const [collection, setCollection] = useState(initial.collection ?? "");
+  const [search, setSearch] = useState(initial.search ?? "");
+  const [type, setType] = useState(initial.type ?? "");
+  const [tag, setTag] = useState(initial.tag ?? "");
+  const [status, setStatus] = useState(initial.status ?? "all");
+  const [origin,setOrigin]=useState(initial.origin ?? "");
+  const [page, setPage] = useState(initial.page ?? 1);
+  const currentFilters = JSON.stringify([skill, search, type, tag, status, origin, collection]);
+  const [previousFilters, setPreviousFilters] = useState(currentFilters);
+  if (currentFilters !== previousFilters) {
+    setPreviousFilters(currentFilters);
+    setPage(1);
+  }
+  useEffect(() => {
+    if (!catalogVisible) return;
+    const state = window.history.state ?? {};
+    window.history.replaceState({ ...state, jiawenlexCatalog: {
+      owner: data.profile.id, skill, filters: { grouped, collection, search, type, tag, status, origin, page },
+    } }, "");
+  }, [catalogVisible, data.profile.id, skill, grouped, collection, search, type, tag, status, origin, page]);
   const all = useMemo(() => practiceMaterials(data).filter(
     (m) =>
-      m.skill === skill && (skill !== "listening" || hasListeningAudio(m)) && (!m.training_kind || m.training_kind === "none"),
+      m.skill === skill && (!m.training_kind || m.training_kind === "none"),
   ), [data.materials, data.shares, data.profile.id, skill]);
   const types = [
     ...new Set(

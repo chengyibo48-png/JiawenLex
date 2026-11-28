@@ -18,7 +18,7 @@ export async function syncPendingDrafts(
     const { data } = await client.auth.getSession();
     if (!data.session || data.session.user.id !== userId) return false;
     for (const id of await localDraftIds(userId)) {
-      if (id.startsWith("practice:") || id === activeMaterial()) continue;
+      if (id.startsWith("practice:") || id.startsWith("mock:") || id === activeMaterial()) continue;
       const draft = await readLocalDraft(userId, id);
       // Legacy drafts have no trustworthy base version: restore them through the conflict UI.
       if (!draft || draft.version === null || id === activeMaterial()) continue;
@@ -36,6 +36,7 @@ export async function syncPendingDrafts(
             body: draft.body,
             version: draft.version,
             materialRevision: draft.materialRevision,
+            ...(id.startsWith("micro:") ? {} : { studyTaskId: draft.studyTaskId }),
           }),
         },
       );

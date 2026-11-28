@@ -19,6 +19,8 @@ type Context = {
   endpoint: string;
   table: "writing_drafts" | "micro_sessions";
   sourceRevision?: number;
+  studyTaskId: string | null;
+  saved: WritingDraft | undefined;
   materialId: string;
   body: string;
   version: number;
@@ -26,7 +28,7 @@ type Context = {
   hydrated: boolean;
   dirty: boolean;
   blocked: boolean;
-  saving: boolean;
+  saving: Promise<void> | null;
   localWrite: Promise<unknown>;
   localFailed: boolean;
 };
@@ -34,6 +36,7 @@ interface Options {
   table?: "writing_drafts" | "micro_sessions";
   endpoint?: string;
   sourceRevision?: number;
+  initialStudyTaskId?: string;
   userId: string;
   materialId: string | null;
   remote: WritingDraft | undefined;
@@ -47,6 +50,7 @@ export function useWritingDraft(options: Options) {
   const context = useRef<Context | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [body, setBody] = useState("");
+  const [studyTaskId, setStudyTaskId] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>("saved");
   const [ready, setReady] = useState(false);
   const [conflict, setConflict] = useState<{
@@ -66,6 +70,7 @@ export function useWritingDraft(options: Options) {
       text,
       version,
       ctx.sourceRevision,
+      ctx.table === "writing_drafts" ? ctx.studyTaskId : undefined,
     );
     ctx.localWrite = pending;
     void pending
@@ -79,9 +84,13 @@ export function useWritingDraft(options: Options) {
       });
     return pending;
   }
-  async function flush(ctx: Context) {
-    if (!ctx.hydrated || !ctx.dirty || ctx.blocked || ctx.saving) return;
-    ctx.saving = true;
+  function flush(ctx: Context) {
+    if (ctx.saving) return ctx.saving;
+    if (!ctx.hydrated || !ctx.dirty || ctx.blocked) return;
+    ctx.saving = flushWork(ctx).finally(() => { ctx.saving = null; });
+    return ctx.saving;
+  }
+  async function flushWork(ctx: Context) {
     const { client, saveDemo } = latestOptions.current;
     const userId = ctx.userId;
     try {
@@ -92,6 +101,7 @@ export function useWritingDraft(options: Options) {
           break;
         }
         const text = ctx.body,
+          task = ctx.studyTaskId,
           version = ctx.version,
           revision = ctx.revision;
         showStatus(ctx, "saving");
@@ -103,6 +113,7 @@ export function useWritingDraft(options: Options) {
             material_id: ctx.materialId,
             body: text,
             material_revision: ctx.sourceRevision,
+            ...(ctx.table === "writing_drafts" ? { study_task_id: task } : {}),
             version: version + 1,
             updated_at: new Date().toISOString(),
           };
@@ -123,6 +134,7 @@ export function useWritingDraft(options: Options) {
               body: text,
               version,
               materialRevision: ctx.sourceRevision,
+              ...(ctx.table === "writing_drafts" ? { studyTaskId: task } : {}),
             }),
           });
           const result = await response.json();
@@ -138,8 +150,11 @@ export function useWritingDraft(options: Options) {
           saved = result.draft;
         }
         ctx.version = saved.version;
+        ctx.saved = saved;
         latestOptions.current.onCloudSaved(saved);
-        if (ctx.body === text) {
+        if (ctx.body === text && ctx.studyTaskId === task) {
+          ctx.studyTaskId = saved.study_task_id ?? null;
+          if (current(ctx)) setStudyTaskId(ctx.studyTaskId);
           ctx.dirty = false;
           await clearLocalDraft(userId, ctx.materialId, revision ?? undefined);
           showStatus(ctx, "saved");
@@ -150,8 +165,6 @@ export function useWritingDraft(options: Options) {
       }
     } catch {
       showStatus(ctx, ctx.localFailed ? "error" : "local");
-    } finally {
-      ctx.saving = false;
     }
   }
   function schedule(ctx: Context) {
@@ -176,17 +189,20 @@ export function useWritingDraft(options: Options) {
         remote?.material_revision ?? latestOptions.current.sourceRevision,
       materialId,
       body: remote?.body ?? "",
+      studyTaskId: remote?.study_task_id ?? null,
+      saved: remote,
       version: remote?.version ?? 0,
       revision: null,
       hydrated: false,
       dirty: false,
       blocked: false,
-      saving: false,
+      saving: null,
       localWrite: Promise.resolve(),
       localFailed: false,
     };
     context.current = ctx;
     setBody(ctx.body);
+    setStudyTaskId(ctx.studyTaskId);
     setStatus("saved");
     setReady(false);
     setConflict(null);
@@ -211,8 +227,11 @@ export function useWritingDraft(options: Options) {
             ctx.sourceRevision =
               remote?.material_revision ?? ctx.sourceRevision;
             ctx.body = remote?.body ?? "";
+            ctx.saved = remote;
+            ctx.studyTaskId = remote?.study_task_id ?? null;
             ctx.version = remote?.version ?? 0;
             setBody(ctx.body);
+            setStudyTaskId(ctx.studyTaskId);
             if (remote) latestOptions.current.onCloudSaved(remote);
           }
         }
@@ -220,10 +239,12 @@ export function useWritingDraft(options: Options) {
         if (local) {
           ctx.sourceRevision = local.materialRevision ?? ctx.sourceRevision;
           ctx.body = local.body;
+          ctx.studyTaskId = local.studyTaskId === undefined ? ctx.studyTaskId : local.studyTaskId;
           ctx.revision = local.revision;
           ctx.version = local.version ?? 0;
           setBody(local.body);
-          if (remote && local.body === remote.body) {
+          setStudyTaskId(ctx.studyTaskId);
+          if (remote && local.body === remote.body && ctx.studyTaskId === (remote.study_task_id ?? null)) {
             ctx.version = remote.version;
             await clearLocalDraft(userId, materialId, local.revision);
           } else {
@@ -271,6 +292,10 @@ export function useWritingDraft(options: Options) {
   function edit(text: string) {
     const ctx = context.current;
     if (!ctx?.hydrated) return;
+    if (!ctx.saved && !ctx.body && !ctx.studyTaskId && text.trim() && latestOptions.current.initialStudyTaskId) {
+      ctx.studyTaskId = latestOptions.current.initialStudyTaskId;
+      setStudyTaskId(ctx.studyTaskId);
+    }
     ctx.body = text;
     ctx.dirty = true;
     setBody(text);
@@ -281,6 +306,19 @@ export function useWritingDraft(options: Options) {
         if (!ctx.blocked) schedule(ctx);
       })
       .catch(() => undefined);
+  }
+  function bindTask(taskId: string) {
+    const ctx = context.current;
+    if (!ctx?.hydrated || ctx.table !== "writing_drafts" || ctx.studyTaskId === taskId) return;
+    ctx.studyTaskId = taskId;
+    setStudyTaskId(taskId);
+    edit(ctx.body);
+  }
+  async function submittedDraft() {
+    const ctx = context.current;
+    if (!ctx?.hydrated) return undefined;
+    await flush(ctx);
+    return !ctx.dirty && !ctx.blocked && ctx.saved?.body === ctx.body ? ctx.saved : undefined;
   }
   async function useCloud() {
     const ctx = context.current;
@@ -297,10 +335,13 @@ export function useWritingDraft(options: Options) {
         conflict.draft?.material_revision ?? ctx.sourceRevision;
       if (conflict.draft) latestOptions.current.onCloudSaved(conflict.draft);
       ctx.body = conflict.draft?.body ?? "";
+      ctx.saved = conflict.draft ?? undefined;
+      ctx.studyTaskId = ctx.saved?.study_task_id ?? null;
       ctx.version = conflict.draft?.version ?? 0;
       ctx.dirty = false;
       ctx.blocked = false;
       setBody(ctx.body);
+      setStudyTaskId(ctx.studyTaskId);
       setConflict(null);
       setStatus("saved");
       setCopies(await conflictCopies(options.userId, ctx.materialId));
@@ -324,6 +365,9 @@ export function useWritingDraft(options: Options) {
     sourceRevision: context.current?.sourceRevision,
     body,
     edit,
+    studyTaskId,
+    bindTask,
+    submittedDraft,
     status,
     ready,
     conflict,

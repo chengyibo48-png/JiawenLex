@@ -4,6 +4,7 @@ import { z } from "zod";
 import { apiError, HttpError, requireUser } from "@/lib/server-auth";
 
 const State = z.object({
+  studyTaskId: z.string().uuid().optional(),
   answerExposed: z.boolean().optional(),
   runId: z.string().uuid(), phase: z.enum(["active", "completed"]), materialStamp: z.string().max(80),
   questionIds: z.array(z.string().max(100)).max(200),

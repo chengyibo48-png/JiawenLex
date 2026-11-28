@@ -42,7 +42,7 @@ import type {
   WorkspaceData,
   VocabularyWord,
 } from "@/lib/types";
-import { discardLocalDraft, localDraftIds } from "@/lib/offline-drafts";
+import { discardLocalDraft, localDraftIds, readLocalDraft } from "@/lib/offline-drafts";
 import { syncPendingDrafts } from "@/lib/draft-sync";
 import { countDueWords, localDate, startOfWeek } from "@/lib/study";
 import { usePracticeSessions } from "./use-practice-sessions";
@@ -50,6 +50,7 @@ import { practiceMaterials } from "@/lib/practice-sessions";
 import { Modal } from "./modal";
 import { TodayView } from "./today-view";
 import type { ViewActions } from "./views";
+import { readWorkspaceLocation, workspaceHash, type WorkspaceLocation } from "@/lib/workspace-location";
 
 const loadingView = () => <p role="status">正在加载页面… / Loading…</p>;
 const PracticeView = dynamic(() => import("./practice-view").then(m => m.PracticeView), { loading: loadingView });
@@ -82,6 +83,30 @@ export function Workspace() {
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<View>("today");
+  const [localWritingDrafts, setLocalWritingDrafts] = useState<import("@/lib/types").WritingDraft[]>([]);
+  const draftOwner = data?.profile.id;
+  const cloudDrafts = data?.drafts;
+  useEffect(() => {
+    if (!draftOwner || (view !== "today" && view !== "plan")) return;
+    let active = true;
+    async function load() {
+      const owner = draftOwner!;
+      const ids = (await localDraftIds(owner)).filter(id => !id.includes(":"));
+      const drafts = await Promise.allSettled(ids.map(async id => {
+        const draft = await readLocalDraft(owner, id);
+        return draft && { id, material_id: id, owner_id: owner, body: draft.body, version: draft.version ?? 0,
+          material_revision: draft.materialRevision, study_task_id: draft.studyTaskId, updated_at: draft.updatedAt };
+      }));
+      if (active) setLocalWritingDrafts(drafts.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []));
+    }
+    const refreshLocal = () => { void load().catch(() => undefined); };
+    refreshLocal();
+    window.addEventListener("focus", refreshLocal);
+    return () => { active = false; window.removeEventListener("focus", refreshLocal); };
+  }, [draftOwner, view, cloudDrafts]);
+  const [route, setRoute] = useState<WorkspaceLocation>({ view: "today" });
+  const [restoreKey, setRestoreKey] = useState(0);
+  const currentHash = useRef("");
   const [vocabularyReviewRequest, setVocabularyReviewRequest] = useState<string>();
   const [microTarget, setMicroTarget] =
     useState<ViewActions["microTarget"]>(null);
@@ -445,7 +470,45 @@ export function Workspace() {
     [client, data, notify, refresh],
   );
 
-  function navigate(next: View, afterGuard?: () => void) {
+  function writeRoute(location: WorkspaceLocation, replace = false) {
+    const hash = workspaceHash(location);
+    if (hash !== locationHash()) {
+      if (replace) window.history.replaceState(window.history.state, "", hash);
+      else window.history.pushState(window.history.state, "", hash);
+    }
+    currentHash.current = hash;
+    setRoute(location);
+  }
+
+  function locationHash() { return window.location.hash; }
+
+  useEffect(() => {
+    function restore() {
+      const location = readWorkspaceLocation(locationHash());
+      currentHash.current = locationHash();
+      setRoute(location);
+      setView(location.view);
+      setPracticeMaterialId(location.material ?? null);
+      setPracticeSkill(location.skill ?? "reading");
+      setMicroTarget(location.area === "micro" && (location.unit || location.topic)
+        ? { unitKey: location.unit, topic: location.topic, requestId: crypto.randomUUID() } : null);
+      setReviewTarget(location.attempt ? { attemptId: location.attempt, questionId: location.question } : null);
+      setRestoreKey(key => key + 1);
+    }
+    restore();
+    async function onPopState() {
+      if (currentHash.current === locationHash()) return;
+      if (leavePractice.current && !(await leavePractice.current())) {
+        window.history.pushState(window.history.state, "", currentHash.current || "#today");
+        return;
+      }
+      restore();
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function navigate(next: View, afterGuard?: () => void, location: WorkspaceLocation = { view: next }) {
     if (next === view && !afterGuard) return;
     void (async () => {
       if (
@@ -454,7 +517,14 @@ export function Workspace() {
         !(await leavePractice.current())
       )
         return;
+      if (!location.attempt) setReviewTarget(null);
+      if (next === "practice" && !afterGuard) {
+        setPracticeMaterialId(null);
+        setMicroTarget(null);
+        setPracticeSkill("reading");
+      }
       afterGuard?.();
+      writeRoute(location);
       setView(next);
     })();
   }
@@ -513,12 +583,13 @@ export function Workspace() {
       ...previous, vocabularySources: [...(previous.vocabularySources ?? []).filter(row => row.id !== source.id), source],
     } : previous),
     microTarget,
+    recordPracticeLocation: (location, replace) => writeRoute({ view: "practice", ...location }, replace),
     clearMicroTarget: () => setMicroTarget(null),
     openMicroTraining: (topic, unitKey) =>
       navigate("practice", () => {
         setPracticeMaterialId(null);
         setMicroTarget({ topic, unitKey, requestId: crypto.randomUUID() });
-      }),
+      }, { view: "practice", area: "micro", topic, unit: unitKey }),
     acceptMicroDraft: (draft) =>
       setData((previous) =>
         previous && previous.profile.id === draft.owner_id
@@ -533,9 +604,11 @@ export function Workspace() {
             }
           : previous,
       ),
-    openPractice: (materialId?: string | null, skill?: Skill) =>
+    openPractice: (materialId, skill, studyTaskId) => {
+      const material = data?.materials.find((m) => m.id === materialId);
+      const unit = material?.training_kind && material.training_kind !== "none" ? "material:" + material.id : undefined;
       navigate("practice", () => {
-        const material = data?.materials.find((m) => m.id === materialId);
+        setRestoreKey(key => key + 1);
         if (material?.training_kind && material.training_kind !== "none") {
           setMicroTarget({
             unitKey: "material:" + material.id,
@@ -546,22 +619,32 @@ export function Workspace() {
           setMicroTarget(null);
           setPracticeMaterialId(materialId ?? null);
         }
-        setPracticeSkill(skill ?? "reading");
-      }),
+        setPracticeSkill(skill ?? material?.skill ?? "reading");
+      }, { view: "practice", skill: skill ?? material?.skill, material: unit ? undefined : materialId ?? undefined, task: studyTaskId, area: unit ? "micro" : "sets", unit });
+    },
+    openMock: (sessionId) => navigate("practice", () => {
+      setPracticeMaterialId(null);
+      setMicroTarget(null);
+      setRestoreKey(key => key + 1);
+    }, { view: "practice", area: "mock", mock: sessionId }),
     vocabularyReviewRequest,
     openVocabularyReview: () => navigate("vocabulary", () => setVocabularyReviewRequest(crypto.randomUUID())),
     reviewTarget,
-    clearReviewTarget: () => setReviewTarget(null),
+    clearReviewTarget: () => {
+      setReviewTarget(null);
+      if (currentHash.current.startsWith("#progress?")) writeRoute({ view: "progress" }, true);
+    },
     openReview: (attemptId, questionId) =>
-      navigate("progress", () => setReviewTarget({ attemptId, questionId })),
-    setView: navigate,
+      navigate("progress", () => setReviewTarget({ attemptId, questionId }), { view: "progress", attempt: attemptId, question: questionId }),
+    setView: (next) => navigate(next),
     registerPracticeGuard: (guard, materialId) => {
       leavePractice.current = guard;
       activeDraftMaterial.current = materialId ?? null;
     },
     acceptDraft: (draft) => {
       setData((previous) =>
-        previous && previous.profile.id === draft.owner_id
+        previous && previous.profile.id === draft.owner_id &&
+          !previous.drafts.some(row => row.material_id === draft.material_id && row.version > draft.version)
           ? {
               ...previous,
               drafts: [
@@ -803,18 +886,22 @@ export function Workspace() {
               )}
             </div>
           )}
-          {view === "today" && <TodayView data={data} actions={actions} />}
+          {view === "today" && <TodayView data={{ ...data, localWritingDrafts }} actions={actions} />}
           {view === "practice" && (
             <PracticeView
+              key={restoreKey}
               data={data}
               actions={actions}
               initialSkill={practiceSkill}
               initialMaterialId={practiceMaterialId}
+              initialArea={route.area}
+              mockSessionId={route.mock}
+              studyTaskId={route.task}
               onInitialConsumed={() => setPracticeMaterialId(null)}
             />
           )}
           {view === "vocabulary" && <VocabularyView key={data.profile.id} data={data} actions={actions} />}
-          {view === "plan" && <PlanView data={data} actions={actions} />}
+          {view === "plan" && <PlanView data={{ ...data, localWritingDrafts }} actions={actions} />}
           {view === "methods" && <MethodsView data={data} actions={actions} />}
           {view === "library" && <LibraryView data={data} actions={actions} />}
           {view === "progress" && (

@@ -11,6 +11,7 @@ export type LocalDraft = {
   body: string;
   version: number | null;
   materialRevision?: number;
+  studyTaskId?: string | null;
   updatedAt: string;
   revision: string;
 };
@@ -102,6 +103,7 @@ export function saveLocalDraft(
   body: string,
   version: number | null = null,
   materialRevision?: number,
+  studyTaskId?: string | null,
 ): Promise<LocalDraft> {
   return serial(draftId(userId, materialId), async () => {
     const database = await openDatabase();
@@ -112,7 +114,7 @@ export function saveLocalDraft(
         { name: "AES-GCM", iv },
         key,
         new TextEncoder().encode(
-          JSON.stringify({ body, version, materialRevision }),
+          JSON.stringify({ body, version, materialRevision, studyTaskId }),
         ),
       );
       const record: StoredDraft = {
@@ -132,6 +134,7 @@ export function saveLocalDraft(
         body,
         version,
         materialRevision,
+        studyTaskId,
         updatedAt: record.updatedAt,
         revision: record.revision!,
       };

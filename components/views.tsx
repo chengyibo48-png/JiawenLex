@@ -77,6 +77,8 @@ import { clearUserDrafts } from "@/lib/offline-drafts";
 import { AiSettings } from "./ai-settings";
 import { SourceLibraryPanel } from "./source-library";
 import { QuestionCorrections } from "./question-corrections";
+import { startStudyTask, taskActionLabel } from "./study-task-action";
+import { learningResumes } from "@/lib/learning-resume";
 
 export interface ViewActions {
   microTarget?: { topic?: string; unitKey?: string; requestId: string } | null;
@@ -102,7 +104,9 @@ export interface ViewActions {
   reviewTarget?: { attemptId: string; questionId?: string } | null;
   openReview: (attemptId: string, questionId?: string) => void;
   clearReviewTarget: () => void;
-  openPractice: (materialId?: string | null, skill?: Skill) => void;
+  openPractice: (materialId?: string | null, skill?: Skill, studyTaskId?: string) => void;
+  openMock: (sessionId?: string) => void;
+  recordPracticeLocation: (location: Omit<import("@/lib/workspace-location").WorkspaceLocation, "view">, replace?: boolean) => void;
   setView: (view: View) => void;
   registerPracticeGuard: (
     guard: ((reason?: "navigate" | "logout") => Promise<boolean>) | null,
@@ -419,17 +423,9 @@ function VocabularyManagerView({ data, actions }: Props) {
 
 export function PlanView({ data, actions }: Props) {
   const [planError, setPlanError] = useState("");
+  const resumes = learningResumes(data, actions.sessions.sessions);
   function startTask(task: StudyTask) {
-    if (task.question_id && !task.review_attempt_id || task.review_attempt_id && !data.attempts.some(row=>row.id===task.review_attempt_id && row.owner_id===data.profile.id && !row.purged_at)) {
-      setPlanError(t(data.profile.language,"原练习已删除、清理或不可访问。请调整任务或返回今天。","Original attempt deleted, purged or inaccessible. Adjust this task or return to Today.")); return;
-    }
-    if (task.material_id && !task.review_attempt_id && !practiceMaterials(data).some(row=>row.id===task.material_id)) {
-      setPlanError(t(data.profile.language,"资料已删除或无访问权限。可以到资料库选择其他练习。","Material deleted or inaccessible. Choose another set in Library.")); return;
-    }
-    setPlanError("");
-    if(task.review_attempt_id)actions.openReview(task.review_attempt_id,task.question_id??undefined);
-    else if(task.skill==="vocabulary") (actions.openVocabularyReview ?? (()=>actions.setView("vocabulary")))();
-    else actions.openPractice(task.material_id,task.skill);
+    setPlanError(startStudyTask(task, data, actions));
   }
   const lang = data.profile.language;
   const week = startOfWeek(new Date(), data.profile.timezone);
@@ -586,7 +582,8 @@ export function PlanView({ data, actions }: Props) {
                   {task.status === "todo" && (
                     <button
                       className="icon-button subtle"
-                      title={t(lang, "开始", "Start")}
+                      title={taskActionLabel(task, data, resumes)}
+                      aria-label={`${taskActionLabel(task, data, resumes)} · ${task.title}`}
                       onClick={() => startTask(task)}
                     >
                       <ArrowRight size={18} />
@@ -1779,6 +1776,8 @@ export function ProgressView({ data, actions }: Props) {
             "Review record deleted or inaccessible",
           ),
         );
+    } else {
+      setSelectedId(null);
     }
   }, [actions.reviewTarget?.attemptId, actions.reviewTarget?.questionId]);
   useEffect(() => {
@@ -1807,7 +1806,8 @@ export function ProgressView({ data, actions }: Props) {
       )
     )
       return;
-    setSelectedId(attempt?.id ?? null);
+    if (attempt && !attempt.purged_at) actions.openReview(attempt.id);
+    else setSelectedId(attempt?.id ?? null);
     setReviewDirty(false);
   };
   const [recipient, setRecipient] = useState("");
@@ -1909,6 +1909,9 @@ export function ProgressView({ data, actions }: Props) {
         </div>
       </div>
       <LearningInsights data={data} />
+      {data.profile.track === "academic" && <section className="card"><div className="card-top">
+        <h3>{t(lang, "模考记录", "Mock exam history")}</h3><button className="text-action" onClick={() => actions.openMock()}>{t(lang, "查看模考记录", "View mock exams")}</button>
+      </div></section>}
       <section className="card">
         <div className="card-top">
           <h3>{t(lang, "值得关注的主题", "Themes to work on")}</h3>

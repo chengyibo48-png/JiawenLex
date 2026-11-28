@@ -139,6 +139,7 @@ export const recoveryTables = [
   "micro_sessions",
   "micro_attempts",
   "source_documents",
+  "source_rights_audit",
   "source_parse_batches",
   "source_review_candidates",
   "source_page_audit",
@@ -148,6 +149,9 @@ export const recoveryTables = [
   "vocabulary_review_events",
   "vocabulary_learned_words",
   "word_error_reports",
+  "mock_papers",
+  "mock_runs",
+  "mock_recordings",
 ];
 export function recoveryTableData(toc) {
   const selected = [],
@@ -180,6 +184,10 @@ export function recoveryTableData(toc) {
           "material_versions",
           "micro_sessions",
           "micro_attempts",
+          "source_rights_audit",
+          "mock_papers",
+          "mock_runs",
+          "mock_recordings",
         ].includes(table) && !found.has(table),
     )
   )
@@ -230,6 +238,7 @@ const entities = new Set([
   "micro_attempts",
   "micro_sessions",
   "purged_micro_attempt",
+  "purged_mock_run",
   "provider_key",
   "source_documents",
 ]);
@@ -285,6 +294,8 @@ export function deletionReplaySql(events, prefix, ledgerHash) {
       sql.push(
         `update public.micro_attempts set answer_body=null,self_review=null,unit_snapshot=null,purged_at=now() where id=${id};`,
       );
+    else if (item.entity === "purged_mock_run")
+      sql.push(`select public.purge_mock_run(${id});`);
     else if (item.entity === "purged_attempt")
       sql.push(
         `update public.practice_attempts set answer_body=null,feedback=null,transcript=null,recording_path=null,saved_recording=false,purged_at=now() where id=${id};`,
@@ -321,6 +332,7 @@ export function deletionReplaySql(events, prefix, ledgerHash) {
   sql.push(
     "delete from public.practice_sessions where updated_at<now()-interval '365 days';",
   );
+  sql.push("do $$ begin if to_regclass('public.mock_runs') is not null then perform public.purge_mock_run(id) from public.mock_runs where updated_at<now()-interval '365 days' and purged_at is null; end if; end $$;");
   sql.push(
     "delete from public.transcription_jobs where created_at<now()-interval '365 days' or (not save_recording and created_at<now()-interval '24 hours');",
   );
