@@ -27,7 +27,7 @@ import {
 } from "lucide-react";
 import { initialDemoData } from "@/lib/demo";
 import {
-  demoMode,
+  demoMode as localDemo,
   deleteRow,
   getBrowserClient,
   loadWorkspace,
@@ -77,8 +77,10 @@ export function t(lang: Language, zh: string, en: string) {
   return lang === "zh" ? zh : en;
 }
 
-export function Workspace() {
-  const client = useMemo(() => getBrowserClient(), []);
+export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
+  const demoMode = guestDemo || localDemo;
+  const demoStorageKey = guestDemo ? "jiawenlex-guest-v1" : "jiawenlex-demo-v1";
+  const client = useMemo(() => demoMode ? null : getBrowserClient(), [demoMode]);
   const [user, setUser] = useState<User | null>(null);
   const [data, setData] = useState<WorkspaceData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -189,15 +191,15 @@ export function Workspace() {
       } while (refreshPending.current);
     })().finally(() => { refreshRun.current = null; });
     return refreshRun.current;
-  }, [client, notify]);
+  }, [client, demoMode, notify]);
 
   useEffect(() => {
     if (demoMode) {
       try {
-        const raw = localStorage.getItem("jiawenlex-demo-v1");
-        setData(raw ? (JSON.parse(raw) as WorkspaceData) : initialDemoData());
+        const raw = localStorage.getItem(demoStorageKey);
+        setData(raw ? (JSON.parse(raw) as WorkspaceData) : initialDemoData(guestDemo));
       } catch {
-        setData(initialDemoData());
+        setData(initialDemoData(guestDemo));
       }
       setLoading(false);
       return;
@@ -225,7 +227,7 @@ export function Workspace() {
       }
     });
     return () => listener.subscription.unsubscribe();
-  }, [client, refresh]);
+  }, [client, demoMode, demoStorageKey, guestDemo, refresh]);
 
   useEffect(() => {
     if (demoMode) return;
@@ -261,7 +263,7 @@ export function Workspace() {
 
   useEffect(() => {
     if (demoMode && data) {
-      try { localStorage.setItem("jiawenlex-demo-v1", JSON.stringify(data)); }
+      try { localStorage.setItem(demoStorageKey, JSON.stringify(data)); }
       catch {
         if (!demoQuotaWarned.current) {
           demoQuotaWarned.current = true;
@@ -270,7 +272,7 @@ export function Workspace() {
       }
     }
     if (data) document.documentElement.dataset.theme = data.profile.theme;
-  }, [data, notify]);
+  }, [data, demoMode, demoStorageKey, notify]);
 
   const upsert = useCallback(
     async <K extends keyof WorkspaceData, R extends { id: string }>(
@@ -691,6 +693,10 @@ export function Workspace() {
   const currentView = nav.find((item) => item.id === view);
 
   async function logout(scope: "local" | "global" = "local") {
+    if (guestDemo) {
+      if (!leavePractice.current || await leavePractice.current()) window.location.assign("/");
+      return;
+    }
     if (logoutChecking.current || logoutSubmitting.current || logoutScope)
       return;
     logoutChecking.current = true;
@@ -734,7 +740,7 @@ export function Workspace() {
         if (error) throw error;
       }
       if (demoMode) {
-        localStorage.removeItem("jiawenlex-demo-v1");
+        localStorage.removeItem(demoStorageKey);
         setData(initialDemoData());
       } else setData(null);
       setUser(null);
@@ -843,7 +849,7 @@ export function Workspace() {
           <div className="topbar-actions">
             {demoMode && (
               <span className="demo-pill">
-                {t(lang, "本机演示", "Local demo")}
+                {guestDemo ? t(lang, "游客体验", "Guest demo") : t(lang, "本机演示", "Local demo")}
               </span>
             )}
             <button

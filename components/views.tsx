@@ -2407,7 +2407,7 @@ export function SettingsView({
   }
 
   async function deleteAccount() {
-    if (demoMode) {
+    if (!actions.client) {
       actions.notify(
         t(lang, "演示模式没有云端账号", "No cloud account in demo mode"),
       );

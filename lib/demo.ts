@@ -11,9 +11,9 @@ const week = monday.toISOString().slice(0, 10);
 
 export const DEMO_USER = "demo-user";
 
-export function initialDemoData(): WorkspaceData {
+export function initialDemoData(guest = false): WorkspaceData {
   const listening = demoMockPapers[0].stages[0].parts[0];
-  return {
+  const data: WorkspaceData = {
     profile: {
       id: DEMO_USER, display_name: "嘉文", role: "admin", status: "active", onboarded: true, track: "academic",
       goal_overall: 7.5, goal_listening: null, goal_reading: null, goal_writing: null,
@@ -72,4 +72,13 @@ export function initialDemoData(): WorkspaceData {
     members: [{ id: DEMO_USER, display_name: "嘉文" }, { id: "demo-friend", display_name: "学习伙伴" }],
     usage: [],
   };
+  if (guest) {
+    const guestId = "demo-guest";
+    data.profile = { ...data.profile, id: guestId, display_name: "雅思考生", role: "member" };
+    data.tasks = data.tasks.map(task => ({ ...task, owner_id: guestId }));
+    data.materials = data.materials.map(material => ({ ...material, owner_id: guestId }));
+    data.words = data.words.map(word => ({ ...word, owner_id: guestId }));
+    data.members = [{ id: guestId, display_name: data.profile.display_name }];
+  }
+  return data;
 }

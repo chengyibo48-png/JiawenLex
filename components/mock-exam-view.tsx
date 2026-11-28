@@ -20,10 +20,10 @@ type History = Pick<MockRun, "id" | "paperId" | "title" | "kind" | "status">;
 type Pending = MockPendingDraft;
 const stageLabel = (key: string, lang: Language) => mockStages[key as keyof typeof mockStages]?.[lang === "zh" ? 0 : 1] ?? key;
 const demoKey = "jiawenlex-mock-demo";
-const readDemo = (): MockRun[] => JSON.parse(localStorage.getItem(demoKey) ?? "[]");
+const readDemo = (key: string): MockRun[] => JSON.parse(localStorage.getItem(key) ?? "[]");
 
-function saveDemo(run: MockRun) {
-  localStorage.setItem(demoKey, JSON.stringify([run, ...readDemo().filter(item => item.id !== run.id)].slice(0, 40)));
+function saveDemo(key: string, run: MockRun) {
+  localStorage.setItem(key, JSON.stringify([run, ...readDemo(key).filter(item => item.id !== run.id)].slice(0, 40)));
 }
 
 export function MockExamView({ data, actions, sessionId }: {
@@ -31,6 +31,7 @@ export function MockExamView({ data, actions, sessionId }: {
 }) {
   const lang = data.profile.language;
   const owner = data.profile.id;
+  const demoHistoryKey = owner === "demo-guest" ? "jiawenlex-mock-guest" : demoKey;
   const client = actions.client;
   const [options, setOptions] = useState<PaperOption[]>([]);
   const [history, setHistory] = useState<History[]>([]);
@@ -97,12 +98,12 @@ export function MockExamView({ data, actions, sessionId }: {
 
   async function fetchRun(id: string) {
     if (client) return await apiFetch(client, "/api/mock-exams?id=" + encodeURIComponent(id), { signal: AbortSignal.timeout(15000) }) as MockReceipt;
-    const row = readDemo().find(item => item.id === id);
+    const row = readDemo(demoHistoryKey).find(item => item.id === id);
     const paper = demoMockPapers.find(item => item.id === row?.paperId);
     if (!row || !paper) throw new Error(t(lang, "找不到模考记录", "Mock session unavailable"));
     const currentTime = Date.now();
     const advanced = advanceMock(row, paper, currentTime);
-    if (advanced !== row) saveDemo({ ...advanced, version: row.version + 1 });
+    if (advanced !== row) saveDemo(demoHistoryKey, { ...advanced, version: row.version + 1 });
     return mockReceipt(advanced === row ? row : { ...advanced, version: row.version + 1 }, paper, currentTime);
   }
 
@@ -166,7 +167,7 @@ export function MockExamView({ data, actions, sessionId }: {
         setHistory(response.history);
       } else {
         setOptions(demoMockPapers.map(paper => ({ ...paper, seconds: paper.stages.reduce((sum, stage) => sum + stage.seconds, 0) })));
-        setHistory(readDemo());
+        setHistory(readDemo(demoHistoryKey));
       }
     })().catch(cause => { if (active) setError(String(cause instanceof Error ? cause.message : cause)); })
       .finally(() => { if (active) setLoaded(true); });
@@ -204,13 +205,13 @@ export function MockExamView({ data, actions, sessionId }: {
         }
       } else {
         const paper = demoMockPapers.find(item => item.id === existing.paperId)!;
-        const stored = readDemo().find(item => item.id === existing.id) ?? existing;
+        const stored = readDemo(demoHistoryKey).find(item => item.id === existing.id) ?? existing;
         const timestamp = Date.now();
         const retry = stored.lastMutationId === payload.mutationId;
         conflict = !retry && stored.version !== payload.version;
         const calculated = conflict || retry ? advanceMock(stored, paper, timestamp) : changeMock(stored, paper, payload, timestamp);
         const changed = calculated === stored ? stored : { ...calculated, version: stored.version + 1 };
-        if (changed !== stored) saveDemo(changed);
+        if (changed !== stored) saveDemo(demoHistoryKey, changed);
         next = mockReceipt(changed, paper, timestamp);
       }
       const late = !!edit && (Object.entries(edit.answers).some(([key, value]) => (next.run.answers[key] ?? "") !== value) ||
@@ -390,14 +391,14 @@ export function MockExamView({ data, actions, sessionId }: {
       let next: MockReceipt;
       if (client) next = await apiFetch(client, "/api/mock-exams", { method: "POST", body: JSON.stringify({ id, paperId: chosen.id }) }) as MockReceipt;
       else {
-        const active = readDemo().find(item => item.status === "active");
+        const active = readDemo(demoHistoryKey).find(item => item.status === "active");
         const previous = active ? await fetchRun(active.id) : null;
         const paper = demoMockPapers.find(item => item.id === chosen.id)!;
         if (previous?.run.status === "active") next = previous;
         else {
           const timestamp = Date.now();
           const created = newMockRun(id, paper, timestamp);
-          saveDemo(created);
+          saveDemo(demoHistoryKey, created);
           next = mockReceipt(created, paper, timestamp);
         }
       }

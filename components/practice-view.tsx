@@ -35,7 +35,7 @@ import {
 } from "@/lib/practice-sessions";
 import { useWritingDraft } from "./use-writing-draft";
 import { AnnotatedResponse } from "./annotated-response";
-import { apiFetch, demoMode } from "@/lib/supabase";
+import { apiFetch } from "@/lib/supabase";
 import { snapshotMaterial } from "@/lib/review";
 import { isCorrectAnswer, isGradableQuestion, skillLabels } from "@/lib/study";
 import type {
@@ -422,7 +422,7 @@ export function PracticeView({
 
   useEffect(() => {
     setAudioUrl(null);setAudioReady(false);setAudioError(false);
-    if (demoMode && !actions.client && selected?.file_kind?.startsWith("audio/") && selected.file_path?.startsWith("/mock-demo/")) {
+    if (!actions.client && selected?.file_kind?.startsWith("audio/") && selected.file_path?.startsWith("/mock-demo/")) {
       setAudioUrl(selected.file_path);
       return;
     }
@@ -746,7 +746,7 @@ export function PracticeView({
   async function finishWriting() {
     if (!selected || !writingText.trim() || submissionLock.current || finished)
       return;
-    if (!navigator.onLine && !demoMode) {
+    if (!navigator.onLine && actions.client) {
       actions.notify(
         t(
           lang,
@@ -933,7 +933,7 @@ export function PracticeView({
       );
       return;
     }
-    if (!navigator.onLine && !demoMode) {
+    if (!navigator.onLine && actions.client) {
       actions.notify(
         t(
           lang,

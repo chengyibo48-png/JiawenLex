@@ -10,7 +10,6 @@ import {
   saveLocalDraft,
   type LocalDraft,
 } from "@/lib/offline-drafts";
-import { demoMode } from "@/lib/supabase";
 import type { WritingDraft } from "@/lib/types";
 
 type Status = "saved" | "saving" | "local" | "conflict" | "error";
@@ -96,7 +95,7 @@ export function useWritingDraft(options: Options) {
     try {
       while (ctx.dirty && !ctx.blocked) {
         await ctx.localWrite;
-        if (!navigator.onLine && !demoMode) {
+        if (!navigator.onLine && client) {
           showStatus(ctx, "local");
           break;
         }
@@ -106,7 +105,7 @@ export function useWritingDraft(options: Options) {
           revision = ctx.revision;
         showStatus(ctx, "saving");
         let saved: WritingDraft;
-        if (demoMode) {
+        if (!client) {
           saved = {
             id: latestOptions.current.remote?.id ?? crypto.randomUUID(),
             owner_id: userId,

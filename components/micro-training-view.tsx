@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiFetch, demoMode } from "@/lib/supabase";
+import { apiFetch } from "@/lib/supabase";
 import { practiceMaterials } from "@/lib/practice-sessions";
 import {
   archiveLocalDraft,
@@ -459,7 +459,7 @@ function MicroTrainer({
         ...state,
         elapsedSeconds: Math.max(elapsed.current, state.elapsedSeconds),
       };
-      if (demoMode) {
+      if (!actions.client) {
         await actions.upsert("micro_attempts", "microAttempts", {
           id: state.runId,
           owner_id: data.profile.id,

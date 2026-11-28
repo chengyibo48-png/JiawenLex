@@ -1,4 +1,4 @@
-# JiawenLex：AI 服务逐步配置
+# JiawenLex AI 服务配置
 
 更新：2026-09-29。先配置 DeepSeek 文本反馈，再配置阿里云百炼录音转写。普通练习不依赖 AI。
 

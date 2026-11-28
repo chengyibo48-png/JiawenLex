@@ -7,6 +7,16 @@ const {sessionHasStarted,materialStamp,initialSessionState,sameSessionState,prac
 const {newMicroState,parseMicroState,microComplete,materialUnit,topicMatches,originalUnits}=await import('../lib/micro-training.ts');
 const {initialDemoData}=await import('../lib/demo.ts');
 const {snapshotMaterial}=await import('../lib/review.ts');
+test('Guest fixtures are member-only and use their own study data', () => {
+ const local=initialDemoData(), guest=initialDemoData(true);
+ assert.equal(guest.profile.role,'member');
+ assert.notEqual(guest.profile.id,local.profile.id);
+ assert.equal(guest.profile.ai_enabled,false);
+ assert.deepEqual(guest.members.map(member=>member.id),[guest.profile.id]);
+ for(const list of [guest.tasks,guest.materials,guest.words])
+  assert.ok(list.every(row=>row.owner_id===guest.profile.id));
+ assert.equal(practiceMaterials(guest).length,guest.materials.length);
+});
 test('Material stamp follows immutable revision, prompt and audio changes',()=>{
  const material={...initialDemoData().materials[0],revision:1};
  const stamp=materialStamp(material);
