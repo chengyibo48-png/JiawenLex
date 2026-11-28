@@ -1,5 +1,5 @@
 {
-  "release": "2026-10-07-v1.5.0",
+  "release": "2026-11-28-v1.6.0",
   "brandVersion": "08786b3988a2",
   "features": [
     "practice-sessions",
@@ -7,8 +7,12 @@
     "micro-training",
     "material-versions",
     "learning-workbench",
-    "consistent-save-feedback"
+    "consistent-save-feedback",
+    "academic-mock-exams",
+    "speaking-mock-exam",
+    "task-linked-resume",
+    "independent-mock-draft-copies"
   ],
-  "version": "1.5.0",
-  "releasedAt": "2026-10-07"
+  "version": "1.6.0",
+  "releasedAt": "2026-11-28"
 }
