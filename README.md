@@ -43,7 +43,9 @@ pnpm install
 pnpm dev
 ```
 
-访问 [本地游客演示](http://localhost:3000/demo)。若希望工作台首页也直接进入本机演示，可以将 `.env.example` 复制为 `.env.local`，设置 `NEXT_PUBLIC_DEMO_MODE=true` 后重启开发服务器。
+**直接试用**：[打开线上游客演示](https://jiawen-lex.vercel.app/demo)，无需安装或启动本地服务。
+
+**本机开发**：在自己的电脑上运行 `pnpm dev`，等终端显示服务已启动后，将终端显示的地址加上 `/demo` 粘贴到浏览器。默认地址为 `http://localhost:3000/demo`。若希望本机首页也直接进入游客模式，可将 `.env.example` 复制为 `.env.local`，设置 `NEXT_PUBLIC_DEMO_MODE=true` 后重启开发服务器。
 
 ```sh
 pnpm test
