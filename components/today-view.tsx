@@ -99,7 +99,7 @@ export function TodayView({ data, actions, route, onLocation, navigationRevision
     return <div className="task-row" key={task.id}>
       <button disabled={savingTasks.includes(task.id)} className="check-button" aria-label={t(lang, `完成任务：${task.title}`, `Complete: ${task.title}`)} onClick={() => void updateTask(task, { status: "done" })}><Check size={16} /></button>
       <div className="task-copy"><div><span className={`skill-tag skill-${task.skill}`}>{t(lang, skillLabels[task.skill].zh, skillLabels[task.skill].en)}</span><span className="task-minutes"><Clock3 size={13} />{task.minutes} min</span></div><strong>{task.title}</strong><small>{task.planned_date < today ? `${t(lang, "原计划", "Originally")} ${task.planned_date}` : task.rationale}</small>{taskErrors[task.id] && <p className="error-message" role="alert">{taskErrors[task.id]}</p>}{savingTasks.includes(task.id) && <small role="status">{t(lang,"正在保存…","Saving…")}</small>}</div>
-      <div className="today-task-actions"><button className="task-open" title={actionLabel} aria-label={`${actionLabel} · ${task.title}`} onClick={() => start(task)}><ArrowRight size={18} /></button><label className="task-reschedule">{t(lang, "改期", "Move")}<input type="date" aria-label={t(lang, `改期：${task.title}`, `Reschedule: ${task.title}`)} value={task.planned_date} disabled={savingTasks.includes(task.id)} onChange={(e) => { if (e.target.value) void updateTask(task, { planned_date: e.target.value, week_start: startOfWeek(new Date(e.target.value + "T12:00:00")) }); }} /></label></div>
+      <div className="today-task-actions"><button className="task-open" title={actionLabel} aria-label={`${actionLabel} · ${task.title}`} onClick={() => start(task)}><ArrowRight size={18} /></button><label className="task-reschedule">{t(lang, "改期", "Move")}<input type="date" aria-label={t(lang, `改期：${task.title}`, `Reschedule: ${task.title}`)} value={task.planned_date} disabled={savingTasks.includes(task.id)} onChange={(e) => { if (e.target.value) void updateTask(task, { planned_date: e.target.value, week_start: calendarMonday(e.target.value) ?? weekStart }); }} /></label></div>
     </div>;
   }
   const primary = pending.find(task => !taskAttempt(task)) ?? backlog.find(task => !taskAttempt(task));
@@ -142,7 +142,7 @@ export function TodayView({ data, actions, route, onLocation, navigationRevision
     <section className="route-hero town-hero yarn-hero" data-in-room={!!room}>
       <div className="route-hero-copy">
         <div className="route-hero-date"><CalendarDays size={16} aria-hidden="true" />{today}{days !== null && <span>{t(lang, `距考试 ${days} 天`, `${days} days to exam`)}</span>}</div>
-        <h2>{room ? studyRoomNames[room][lang] : t(lang, "备考地图", "Study map")}</h2>
+        <h2>{room ? studyRoomNames[room][lang] : t(lang, "备考档案", "Study folio")}</h2>
         {activeRoom ? <div className="route-next town-room-note">
           <span>{t(lang, "下一步", "Next up")}</span>
           <h3>{activeRoom.title}</h3>
@@ -159,6 +159,7 @@ export function TodayView({ data, actions, route, onLocation, navigationRevision
         navigationRevision={navigationRevision}
         node={validNode(route.node)} week={timeline} due={due} materials={data.materials} onStage={showStage}
         todayNode={resume || primary || due ? focus.node : undefined} targetWeek={focus.week} training={mapDetails}
+        recommendationTitle={resume?.material.title ?? primary?.title ?? (due ? t(lang, `复习 ${due} 个到期词汇`, `Review ${due} due words`) : undefined)}
         canGoBack={selectedWeek > oldestWeek} canGoForward={selectedWeek < weekStart} subject={route.subject}
         onSubject={subject => onLocation({ view: "today", stage: "cap", week: weekParam, subject }, true)}
         onWeek={delta => {

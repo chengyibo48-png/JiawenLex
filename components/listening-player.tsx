@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { Disc3 } from "lucide-react";
 import type { Language } from "@/lib/types";
 import { validSegments, type AudioSegment } from "@/lib/review";
 import { InlineMessage } from "./learning-ui";
@@ -16,6 +17,7 @@ export function ListeningPlayer({ src, language, onStatus, onRetry, segments = [
   const [failed, setFailed] = useState(false), [retry, setRetry] = useState(0);
   const [speed, setSpeed] = useState(1), [loop, setLoop] = useState(false);
   const [time, setTime] = useState(0), [duration, setDuration] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const total = duration || Math.max(recordedDuration, time);
   const [segmentIndex, setSegmentIndex] = useState<number | null>(null);
   const [segmentLoop, setSegmentLoop] = useState(false);
@@ -29,16 +31,30 @@ export function ListeningPlayer({ src, language, onStatus, onRetry, segments = [
   const visibleRange = allowRange ? manual ?? active : undefined;
   const label = (zh: string, en: string) => language === "zh" ? zh : en;
   useEffect(() => {
-    setFailed(false); setTime(0); setDuration(0); setSegmentIndex(null); setSegmentLoop(false); setManualLoop(false); setMarkers({});
+    setFailed(false); setTime(0); setDuration(0); setPlaying(false); setSegmentIndex(null); setSegmentLoop(false); setManualLoop(false); setMarkers({});
   }, [src, retry]);
   useEffect(() => { if (!allowRange) { setManualLoop(false); setSegmentLoop(false); } }, [allowRange]);
   function updateTime(media: HTMLAudioElement) {
     if (playingRange && media.currentTime >= playingRange.end && !media.ended) media.currentTime = playingRange.start;
     setTime(media.currentTime);
   }
-  return <div className="listening-controls town-tape-deck" data-playing={time > 0}>
+  return <div className="listening-controls town-tape-deck" data-playing={playing}>
+    <div className="tape-status" role="status"><Disc3 size={17} aria-hidden="true" />
+      {playing ? label("正在播放", "Playing") : time > 0 ? label("播放已暂停", "Playback paused") : label("录音播放台", "Audio deck")}
+      {playingRange && <small>{clock(playingRange.start)}–{clock(playingRange.end)}</small>}
+    </div>
     <audio ref={audio} key={`${src}:${retry}`} controls src={src} loop={loop && !playingRange} preload="metadata" className="audio-player"
       aria-label={label("练习录音", "Practice recording")}
+      onPlaying={() => setPlaying(true)}
+      onWaiting={() => setPlaying(false)}
+      onPause={() => setPlaying(false)}
+      onSeeked={event => {
+        const media = event.currentTarget;
+        if (playingRange && (media.currentTime < playingRange.start || media.currentTime >= playingRange.end)) {
+          setManualLoop(false); setSegmentLoop(false);
+        }
+        setTime(media.currentTime);
+      }}
       onLoadedMetadata={event => {
         event.currentTarget.playbackRate = speed;
         setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0);
@@ -48,12 +64,13 @@ export function ListeningPlayer({ src, language, onStatus, onRetry, segments = [
       onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
       onTimeUpdate={event => updateTime(event.currentTarget)}
       onEnded={event => {
+        setPlaying(false);
         if (!playingRange) return;
         const media = event.currentTarget;
         media.currentTime = playingRange.start;
         void media.play().catch(() => undefined);
       }}
-      onError={() => { setFailed(true); onStatus?.(false); }} />
+      onError={() => { setFailed(true); setPlaying(false); onStatus?.(false); }} />
     {total > 0 && !failed && <div className="route-audio-timeline">
       <div className="town-tape-track" aria-hidden="true" style={{
         "--playhead": `${Math.min(100, time / total * 100)}%`,

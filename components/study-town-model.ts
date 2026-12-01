@@ -308,8 +308,48 @@ export function createTownKit(dark: boolean, redraw: () => void) {
       box(moving, brass, -.02, .085, .348, .13, .024, .029);
       for (let i = 0; i < 5; i++) box(moving, i % 2 ? trim : floor, -.02, .083 + .01 * (i % 2), .051 + .043 * i, .43, .08, .013).rotation.x = .42;
     }
-    function animateProp(turn: number) {
-      if (id === "reading") moving.rotation.z = Math.sin(Math.min(turn, 1) * Math.PI / 2) * -.42;
+    const details = new T.Group();
+    prop.add(details);
+    if (id === "reading") {
+      for (let i = 0; i < 9; i++) {
+        box(details, bronze, -.05, .016 + i*.004, .179-i*.001, .53, .0016, .007);
+      }
+      for (let i=0;i<5;i++) box(details, brass, -.334, .056, -.14 + .074*i, .022, .016, .022);
+      const annotation = box(moving, roofPaint, .213,.114,.086,.091,.007,.012);
+      annotation.rotation.y=-.22;
+      const margin = box(moving, bronze, -.154,.112,.032,.007,.006,.316);
+      margin.rotation.y=.14;
+      moving.position.x = -.284;
+      moving.children.forEach(item => { item.position.x += .284; });
+    } else if (id === "listening") {
+      for (let i=0;i<20;i++) {
+        const at=i*.22-.5;
+        const mark=box(details, bronze, .294+Math.cos(at)*.108, .237+Math.sin(at)*.108, .159, .009,.016,.005);
+        mark.rotation.z=at-Math.PI/2;
+      }
+    } else if (id === "writing") {
+      for (let i=0;i<4;i++) {
+        const strip=box(details,i%2?trim:floor,-.245+i*.064,.097,.167+i*.014,.178,.013,.035);
+        strip.rotation.y=-.20;
+      }
+      for (const x of [-.442,-.286]) disc(inside,bronze,x,.707,.119,.026,.022,12);
+    } else if (id === "speaking") {
+      const grille=new T.Group();
+      moving.add(grille);
+      for (const x of [-.047,-.025,0,.025,.047]) box(grille,ink,x,.260,.081,.003,.121,.008);
+      for (const i of [0,1,2]) box(grille,brass,-.088+i*.013,.242+i*.032,.061,.018,.007,.009);
+      moving.userData.grille=grille;
+    } else if (id === "vocabulary") {
+      for (const x of [-.31,.28]) box(details, bronze, x, .042, .12, .024,.023,.402);
+    }
+    const grille = moving.userData.grille as T.Group | undefined;
+    let near = false;
+    function animateProp(turn: number, ambient: number, zoom: number) {
+      near = zoom > (near ? 1.20 : 1.31);
+      details.visible = near;
+      if (grille) grille.visible = near;
+      if (id === "reading") moving.rotation.z = Math.sin(Math.min(turn, 1) * Math.PI / 2) * .63
+        + .021 * Math.max(0, Math.sin(ambient * .70)) ** 5;
       else if (id === "writing") moving.position.z = Math.min(turn, 1) * .25;
       else if (id === "listening") moving.rotation.y = -turn * Math.PI * 1.4;
       else if (id === "speaking") moving.rotation.z = Math.min(turn, 1) * -.21;

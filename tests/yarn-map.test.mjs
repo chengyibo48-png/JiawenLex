@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { readWorkspaceLocation, workspaceHash } from "../lib/workspace-location.ts";
-import { sceneProgress, sceneTime, transfer, yarnCurves } from "../components/yarn-shapes.ts";
+import { anchors, folioCardPoint, folioPocket, sceneProgress, sceneTime, transfer, yarnCurves, zoomFolio } from "../components/yarn-shapes.ts";
 
 const hooks = registerHooks({ resolve(specifier, context, next) {
   if (context.parentURL?.endsWith("/lib/yarn-week.ts") && ["./learning-flow", "./study"].includes(specifier)) {
@@ -80,4 +80,28 @@ test("every strand has the same topology at all phases and phase time can revers
   }
   for (const p of [0, .148, 1, 1.24, 2]) assert.ok(Math.abs(sceneProgress(sceneTime(p)) - p) < 1e-9);
   for (const i of [0, 12, 27]) assert.deepEqual([transfer(i, 0), transfer(i, 1), transfer(i, 2)], [[0,0], [1,0], [1,1]]);
+});
+
+test("the same folio card lifts out of the cover and settles on its own date column", () => {
+  for (const index of [0, 8, 27, 28]) {
+    const [x, , z] = anchors[index];
+    assert.deepEqual(folioCardPoint(index, 0), folioPocket);
+    assert.ok(folioCardPoint(index, .54)[1] > folioPocket[1]);
+    const [landingX, landingY, landingZ] = folioCardPoint(index, 1);
+    assert.ok(Math.abs(landingX - x) + Math.abs(landingZ - z) < 1e-9);
+    assert.ok(Math.abs(landingY - .206) < 1e-9);
+    assert.equal(folioCardPoint(index, 2)[2], z - .225);
+  }
+});
+
+test("anchored zoom preserves the selected ground point while the pinch midpoint moves", () => {
+  const pose = { zoom: 1.4, yaw: .34, pitch: .68, offsetX: .2, offsetZ: -.25 };
+  const before = [82, -43], after = [98, -36], units = .012;
+  const next = zoomFolio(pose, 1.9, units, before, after, 10);
+  const point = (state, [x, y], scale) => [
+    state.offsetX + scale*(x*Math.cos(state.yaw) + y/Math.sin(state.pitch)*Math.sin(state.yaw)),
+    state.offsetZ + scale*(-x*Math.sin(state.yaw) + y/Math.sin(state.pitch)*Math.cos(state.yaw)),
+  ];
+  const a = point(pose, before, units), b = point(next, after, units * pose.zoom / next.zoom);
+  assert.ok(Math.hypot(a[0]-b[0], a[1]-b[1]) < 1e-9);
 });

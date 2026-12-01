@@ -25,9 +25,16 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
   onAnswer: (id: string, answer: string) => void; onState: (patch: Partial<PracticeSessionState>) => void;
   onReveal: (id: string) => void; onSubmit: () => void;
 }) {
-  const paneOffsets = useRef({ passage: 0, questions: 0 });
-  function switchPane(pane: "passage" | "questions") {
+  const paneOffsets = useRef({ material: material.id, passage: 0, questions: 0 });
+  function rememberPane() {
+    if (paneOffsets.current.material !== material.id) {
+      paneOffsets.current = { material: material.id, passage: 0, questions: 0 };
+    }
     paneOffsets.current[mobilePane] = window.scrollY;
+  }
+  function switchPane(pane: "passage" | "questions") {
+    if (pane === mobilePane) return;
+    rememberPane();
     onPane(pane);
     requestAnimationFrame(() => window.scrollTo({ top: paneOffsets.current[pane], behavior: "instant" }));
   }
@@ -71,6 +78,7 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
   const cueOffset = cue ? original.indexOf(cue) : -1;
   const snapshot = snapshotMaterial(material);
   const jump = (id: string) => {
+    rememberPane();
     onPane("questions"); onState({ currentQuestionId: id, mobilePane: "questions" });
     requestAnimationFrame(() => {
       const row = refs.current.get(id);
@@ -129,7 +137,7 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
   }
   return <>
     <QuestionNavigation key={material.id} questions={questions} answers={answers} flagged={state.flagged} current={state.currentQuestionId} lang={lang} onJump={jump} />
-    <div className="mobile-pane-tabs"><button className={mobilePane === "passage" ? "active" : ""} onClick={() => switchPane("passage")}>{t(lang, material.skill === "reading" ? "文章" : "音频与文字稿", material.skill === "reading" ? "Passage" : "Audio & transcript")}</button><button className={mobilePane === "questions" ? "active" : ""} onClick={() => switchPane("questions")}>{t(lang, "题目", "Questions")}</button></div>
+    <div className="mobile-pane-tabs" role="group" aria-label={t(lang,"练习面板","Practice panes")}><button type="button" aria-pressed={mobilePane==="passage"} className={mobilePane === "passage" ? "active" : ""} onClick={() => switchPane("passage")}>{t(lang, material.skill === "reading" ? "文章" : "音频与文字稿", material.skill === "reading" ? "Passage" : "Audio & transcript")}</button><button type="button" aria-pressed={mobilePane==="questions"} className={mobilePane === "questions" ? "active" : ""} onClick={() => switchPane("questions")}>{t(lang, "题目", "Questions")}</button></div>
     <div className={`reading-grid town-reading-bench ${material.skill === "reading" ? "town-reading-split" : ""}`} ref={split}
       style={{ "--town-passage-share": `${passageShare}%` } as CSSProperties}>
       <section className={`card passage-pane mobile-${mobilePane}`} aria-label={t(lang, "阅读材料或听力文字稿", "Passage or transcript")}>
@@ -174,6 +182,7 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
               {evidence && <button type="button" className="text-action" onClick={() => {
                 if (material.skill === "listening" && !transcriptOpen && !material.tags.includes("listening-text")) onTranscript();
                 onPane("passage");
+                rememberPane();
                 setSourceCue({ material: material.id, text: evidence });
               }}>{t(lang, "定位原文证据", "Find evidence in the original")}<ChevronRight size={16} /></button>}
             </div>

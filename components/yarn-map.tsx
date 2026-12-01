@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type PointerEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays, ChevronLeft, ChevronRight, Feather, Headphones, Mic, Minus, Plus, RotateCcw, Sprout, X } from "lucide-react";
 import { skillLabels } from "@/lib/study";
 import type { Language, Skill, StudyTask, WorkspaceData } from "@/lib/types";
@@ -8,13 +8,13 @@ import { yarnSkills, type YarnDay, type yarnWeek } from "@/lib/yarn-week";
 import type { StudyRoom, YarnStage } from "@/lib/workspace-location";
 import { studyRoomNames, type StudyStationDetail } from "./study-map-stations";
 import { flatYarn } from "./yarn-flat";
-import { cameraHomes, campusStations, clamp, mix, phases, sceneProgress, sceneTime, smooth, yarnColors,
+import { cameraHomes, campusStations, clamp, frameCamera, mix, phases, zoomFolio, sceneProgress, sceneTime, smooth, yarnColors,
   type CameraPose, type Project, type YarnFrame, type YarnRenderer } from "./yarn-shapes";
 import styles from "./yarn-map.module.css";
 
 const icons = [Headphones, BookOpen, Feather, Mic, Sprout];
 const wording = {
-  zh: ["学习地图", "进度日历", "周复盘"], en: ["Study map", "Study calendar", "Week review"],
+  zh: ["备考档案", "进度日历", "周复盘"], en: ["Study folio", "Study calendar", "Week review"],
 };
 const locale = { zh: "zh-CN", en: "en" };
 const states = { future: -1, open: 0, ready: 1, overdue: 1, done: 2, submitted: 3 };
@@ -24,12 +24,12 @@ type Grab = { id: number; x: number; y: number; base: number; reach: number; dis
 
 export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage, onNode, startTask, taskErrors,
   openPractice, openReview, openWords, openProgress, openRoom, closeRoom, room, roomOrigin, navigationRevision,
-  todayNode, targetWeek, canGoBack, canGoForward, onWeek, subject, onSubject, describeTask, training }: {
+  todayNode, targetWeek, recommendationTitle, canGoBack, canGoForward, onWeek, subject, onSubject, describeTask, training }: {
   lang: Language; dark: boolean; stage: YarnStage; node?: string; week: ReturnType<typeof yarnWeek>;
   due: number; materials: WorkspaceData["materials"]; onStage: (stage: YarnStage, node?: string, targetWeek?: string) => void; onNode: (id?: string) => void;
   startTask: (task: StudyTask) => void; taskErrors: Record<string, string>; describeTask: (task: StudyTask) => string;
   openPractice: (skill: Skill) => void; openReview: (id: string) => void; openWords: () => void; openProgress: () => void; openRoom: (room: StudyRoom) => void;
-  todayNode?: string; targetWeek?: string; canGoBack: boolean; canGoForward: boolean; onWeek: (delta: -1 | 0 | 1) => void; subject?: Skill; onSubject: (skill: Skill) => void;
+  todayNode?: string; targetWeek?: string; recommendationTitle?: string; canGoBack: boolean; canGoForward: boolean; onWeek: (delta: -1 | 0 | 1) => void; subject?: Skill; onSubject: (skill: Skill) => void;
   room: StudyRoom | null; roomOrigin?: "garden"; closeRoom: () => void; navigationRevision: number;
   training: StudyStationDetail[];
 }) {
@@ -65,13 +65,14 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
   const active = useRef<Grab | null>(null);
   const pointers = useRef(new Map<number, [number, number]>());
   const wasPinching = useRef(false);
+  const suppressTouchClickUntil = useRef(0);
   const reduced = useRef(false), transition = useRef<Transition | null>(null);
   const lastFrame = useRef(0);
   const travel = useRef<CameraPose>({ yaw: 0, pitch: 0, zoom: 1 });
   const first = phases.indexOf(stage);
   const current = useRef<YarnFrame>({ progress: first, pull: [0, 0], grip: null, camera: { ...cameraHomes[first] }, selected: -1,
     todayColumn: -1, states: [], capSelection: -1, activity: [], prior: [], stationStates: [],
-    room, roomMix: room ? 1 : 0, suggested: null, effectAge: 2, instrument: 0 });
+    room, roomMix: room ? 1 : 0, suggested: null, effectAge: 2, instrument: 0, recommendation: -1, recommendationTitle: "", archived: -1, ambient: 0 });
   const actions = useRef({ onStage });
   const target = useRef(first);
   const requestedStage = useRef(stage);
@@ -85,6 +86,18 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     const item = training.find(item => item.id === site.id);
     return item?.overdue ? 3 : item?.state === "ready" ? 1 : item?.state === "done" ? 2 : 0;
   }).join("");
+
+  const recommendedDay = todayNode && todayNode !== "vocabulary" ? new Date(todayNode.slice(0,10) + "T12:00:00Z").getUTCDay() : NaN;
+  const recommendation = todayNode === "vocabulary" ? 28
+    : suggestion && suggestion !== "vocabulary" && Number.isFinite(recommendedDay)
+      ? yarnSkills.indexOf(suggestion) * 7 + (recommendedDay + 6) % 7 : -1;
+  const archiveIndex = week.nodes.reduce((index, item, i) => item.skill === recapSkill && item.attempts.length ? i : index, -1);
+  useEffect(() => {
+    current.current.recommendation = recommendation;
+    current.current.recommendationTitle = recommendationTitle ?? "";
+    current.current.archived = archiveIndex;
+    schedule.current();
+  }, [recommendation, recommendationTitle, archiveIndex]);
 
   function arrive(at: number, write: boolean, destination?: Destination) {
     setShown(phases[at]); setPending(false);
@@ -147,8 +160,10 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     if (suggestion) current.current.effectAge = reduced.current ? 2 : 0;
     schedule.current();
   }, [stationKey, suggestion]);
-  useEffect(() => {
-    if (room && roomReady) roomAction.current?.focus({ preventScroll: true });
+  useLayoutEffect(() => {
+    if (room) {
+      (roomReady ? roomAction.current : stageBox.current)?.focus({ preventScroll: true });
+    }
     else if (!room && !roomReady && previousRoom.current && shown === stage) {
       if (shown === "ball") returnToStation.current = previousRoom.current;
       const destination = node === "vocabulary" ? pinNodes.current[28]
@@ -162,6 +177,7 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     current.current.selected = dayIndex;
     current.current.todayColumn = todayColumn;
     current.current.states = stateKey.split(",").map(Number);
+    if (dayIndex >= 0) current.current.effectAge = reduced.current ? 2 : 0;
     schedule.current();
   }, [dayIndex, stateKey, todayColumn]);
   useEffect(() => {
@@ -180,10 +196,13 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     const location = index === 29 && current.current.grip ? current.current.grip : index === 29 ? [x + current.current.pull[0], y + current.current.pull[1]] : [x, y];
     const box = stageBox.current;
     if (!box) return;
-    const side = index === 29 && !current.current.grip ? 53 : 27;
-    button.style.setProperty("--yarn-x", `${clamp(location[0], side, box.clientWidth - side)}px`);
-    button.style.setProperty("--yarn-y", `${clamp(location[1], 46, box.clientHeight - (index === 29 ? 56 : 29))}px`);
-    button.dataset.projected = String(visible || (index === 29 && current.current.progress < 1.65));
+    const side = index === 55 ? (box.clientWidth < 500 ? 74 : 102) : index === 29 && !current.current.grip ? 53 : 27;
+    const left = `${Math.round(clamp(location[0], side, box.clientWidth - side)*2)/2}px`;
+    const top = `${Math.round(clamp(location[1], 46, box.clientHeight - (index === 29 ? 56 : 29))*2)/2}px`;
+    const projected = String(visible || (index === 29 && current.current.progress < 1.65));
+    if (button.style.getPropertyValue("--yarn-x") !== left) button.style.setProperty("--yarn-x", left);
+    if (button.style.getPropertyValue("--yarn-y") !== top) button.style.setProperty("--yarn-y", top);
+    if (button.dataset.projected !== projected) button.dataset.projected = projected;
   }, []);
 
   useEffect(() => {
@@ -191,20 +210,23 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     if (!box || !layer || !canvas) return;
     const preferences = matchMedia("(prefers-reduced-motion: reduce)");
     reduced.current = preferences.matches;
-    let frameId = 0, disposed = false, visible = true, web: YarnRenderer | null = null;
+    let frameId = 0, ambientTimer = 0, disposed = false, visible = true, web: YarnRenderer | null = null;
     const flat = flatYarn(canvas, dark, project);
     render.current = flat;
     setBackend("2d");
     function queue() { if (!frameId && !disposed && !document.hidden) frameId = requestAnimationFrame(draw); }
     function fallBack(cause?: unknown) {
       if (disposed) return;
-      if (cause && process.env.NODE_ENV === "development") console.warn("Yarn map switched to its 2D renderer", cause);
+      if (cause && (process.env.NODE_ENV === "development" || location.hostname === "127.0.0.1")) {
+        console.warn("Study folio switched to its 2D renderer", cause);
+      }
       render.current = flat; setBackend("2d");
       web?.dispose(); web = null;
       queue();
     }
     function draw(now: number) {
       frameId = 0;
+      const previousFrame = lastFrame.current;
       const dt = lastFrame.current ? Math.min(80, now - lastFrame.current) : 16;
       lastFrame.current = now;
       const live = current.current, flight = transition.current;
@@ -231,13 +253,18 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       if (readiness.current !== roomReached) { readiness.current = roomReached; setRoomReady(roomReached); }
       const angle = smooth(.1, .98, live.roomMix);
       const yaw = mix(mix(cameras[0].yaw, cameras[1].yaw, blend), .41, angle) + travel.current.yaw;
-      const pitch = clamp(mix(mix(cameras[0].pitch, cameras[1].pitch, blend), .62, angle) + travel.current.pitch, -.18, 1.37);
+      const pitch = clamp(mix(mix(cameras[0].pitch, cameras[1].pitch, blend), .62, angle) + travel.current.pitch, .32, 1.37);
       const zoom = travel.current.zoom;
       const rate = reduced.current ? 1 : 1 - Math.exp(-dt / 83);
       live.camera.yaw = mix(live.camera.yaw, yaw, rate);
       live.camera.pitch = mix(live.camera.pitch, pitch, rate);
       live.camera.zoom = mix(live.camera.zoom, zoom, rate);
-      const remaining = Math.abs(live.camera.yaw-yaw) + Math.abs(live.camera.pitch-pitch) + Math.abs(live.camera.zoom-zoom);
+      const offsetX = travel.current.offsetX ?? 0, offsetZ = travel.current.offsetZ ?? 0;
+      live.camera.offsetX = mix(live.camera.offsetX ?? 0, offsetX, rate);
+      live.camera.offsetZ = mix(live.camera.offsetZ ?? 0, offsetZ, rate);
+      const remaining = Math.abs(live.camera.yaw-yaw) + Math.abs(live.camera.pitch-pitch) + Math.abs(live.camera.zoom-zoom)
+        + Math.abs(live.camera.offsetX-offsetX) + Math.abs(live.camera.offsetZ-offsetZ);
+      if (visible && !reduced.current) live.ambient += (previousFrame ? Math.min(160, now - previousFrame) : dt) / 1000;
       live.effectAge = reduced.current ? 2 : Math.min(2, live.effectAge + dt / 1000);
       if (live.instrument > 0 && live.instrument < 1) live.instrument = Math.min(1, live.instrument + dt / 290);
       if (box) box.dataset.progress = live.progress.toFixed(3);
@@ -254,10 +281,12 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       }
       if (transition.current || remaining > .001 || live.roomMix !== targetRoomMix || (!active.current && (live.pull[0] || live.pull[1])) ||
         (visible && (live.effectAge < 1.45 || (live.instrument > 0 && live.instrument < 1)))) queue();
-      else lastFrame.current = 0;
+      else if (visible && !reduced.current && web) {
+        if (!ambientTimer) ambientTimer = window.setTimeout(() => { ambientTimer = 0; queue(); }, live.roomMix > .85 ? 62 : 105);
+      } else lastFrame.current = 0;
     }
     function lifecycle() {
-      if (document.hidden) { cancelAnimationFrame(frameId); frameId = 0; lastFrame.current = 0; }
+      if (document.hidden) { cancelAnimationFrame(frameId); window.clearTimeout(ambientTimer); frameId = 0; ambientTimer = 0; lastFrame.current = 0; }
       else queue();
     }
     function onMotionPreference() { reduced.current = preferences.matches; queue(); }
@@ -265,8 +294,7 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       if (document.activeElement !== box || active.current) return;
       event.preventDefault();
       const delta = event.deltaY * (event.deltaMode === 1 ? 18 : event.deltaMode === 2 ? 120 : 1);
-      travel.current.zoom = clamp(travel.current.zoom * Math.exp(-clamp(delta, -100, 100) * .0026), .67, 1.79);
-      queue();
+      changeZoom(Math.exp(-clamp(delta, -102, 102) * .0041), event.clientX, event.clientY);
     }
     document.addEventListener("visibilitychange", lifecycle);
     preferences.addEventListener("change", onMotionPreference);
@@ -284,7 +312,7 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       queue();
     }).catch(fallBack);
     return () => {
-      disposed = true; cancelAnimationFrame(frameId); resize.disconnect(); intersection.disconnect();
+      disposed = true; cancelAnimationFrame(frameId); window.clearTimeout(ambientTimer); resize.disconnect(); intersection.disconnect();
       document.removeEventListener("visibilitychange", lifecycle);
       preferences.removeEventListener("change", onMotionPreference);
       box.removeEventListener("wheel", wheel);
@@ -293,22 +321,41 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     };
   }, [dark, project]);
 
-  function changeZoom(by: number) {
-    travel.current.zoom = clamp(travel.current.zoom * by, .67, 1.79); schedule.current();
+  function changeZoom(by: number, clientX?: number, clientY?: number, previousX = clientX, previousY = clientY) {
+    const view = travel.current, live = current.current;
+    const box = stageBox.current?.getBoundingClientRect();
+    const zoom = clamp(view.zoom * by, .70, live.roomMix > .6 ? 2.5 : 2.15);
+    if (box && clientX !== undefined && clientY !== undefined && previousX !== undefined && previousY !== undefined) {
+      const { half } = frameCamera(live, box.width / box.height);
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const pitch = Math.max(.32, live.camera.pitch);
+      const result = zoomFolio({ ...view, yaw: live.camera.yaw, pitch }, zoom,
+        2 * half * live.camera.zoom / (box.height * view.zoom),
+        [previousX - x, previousY - y], [clientX - x, clientY - y],
+        Math.max(0, zoom - .75) * (live.roomMix > .6 ? 1.35 : 2.5));
+      view.offsetX = result.offsetX;
+      view.offsetZ = result.offsetZ;
+    }
+    view.zoom = zoom;
+    schedule.current();
   }
   function rotate(x: number, y: number) {
     travel.current.yaw += x;
-    travel.current.pitch = clamp(travel.current.pitch + y, -.65, .65);
+    travel.current.pitch = clamp(travel.current.pitch + y, -.42, .57);
     schedule.current();
   }
   function reset() { travel.current = { yaw: 0, pitch: 0, zoom: 1 }; schedule.current(); }
   function beginCamera(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || active.current || (e.target as HTMLElement).closest("button")) return;
-    e.currentTarget.focus({ preventScroll: true });
-    e.currentTarget.setPointerCapture(e.pointerId);
+    const control = (e.target as Element).closest("button");
+    const touch = e.pointerType === "touch";
+    if (e.button !== 0 || active.current || (control && !touch)) return;
+    if (!touch) {
+      e.currentTarget.focus({ preventScroll: true });
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
     pointers.current.set(e.pointerId, [e.clientX, e.clientY]);
     if (pointers.current.size > 1) { wasPinching.current = true; tap.current = null; }
-    else tap.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    else if (!control) tap.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
   }
   function moveCamera(e: PointerEvent<HTMLDivElement>) {
     const old = pointers.current.get(e.pointerId);
@@ -317,9 +364,13 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     if (press && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 7) tap.current = null;
     const size = () => { const [a, b] = [...pointers.current.values()]; return b ? Math.hypot(a[0]-b[0], a[1]-b[1]) : 0; };
     const before = size();
+    const previous = before > 0 ? [...pointers.current.values()] : [];
     pointers.current.set(e.pointerId, [e.clientX, e.clientY]);
-    if (before > 0) changeZoom(size() / before);
-    else if (!wasPinching.current) rotate((old[0]-e.clientX) * .008, (e.clientY-old[1]) * .006);
+    if (before > 0) {
+      const [a,b] = [...pointers.current.values()];
+      changeZoom(size() / before, (a[0]+b[0])/2, (a[1]+b[1])/2,
+        (previous[0][0]+previous[1][0])/2, (previous[0][1]+previous[1][1])/2);
+    } else if (!wasPinching.current && e.pointerType !== "touch") rotate((old[0]-e.clientX) * .008, (e.clientY-old[1]) * .006);
   }
   function endCamera(e: PointerEvent<HTMLDivElement>) {
     const press = tap.current;
@@ -329,17 +380,26 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     }
     if (press?.id === e.pointerId) tap.current = null;
     pointers.current.delete(e.pointerId);
-    if (!pointers.current.size) wasPinching.current = false;
+    if (!pointers.current.size) {
+      if (wasPinching.current) suppressTouchClickUntil.current = performance.now() + 360;
+      wasPinching.current = false;
+    }
   }
   function beginPull(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0 || transition.current || active.current || pointers.current.size || target.current >= 2) return;
-    const width = stageBox.current?.clientWidth ?? 400;
+    const box = stageBox.current;
+    if (!box) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const width = box.clientWidth;
     active.current = { id: e.pointerId, x: e.clientX, y: e.clientY, base: target.current, reach: clamp(width * .12, 40, 120), distance: 0 };
-    stageBox.current?.setAttribute("data-pull-ready", "false");
+    box.setAttribute("data-pull-ready", "false");
+    box.setPointerCapture(e.pointerId);
     setPulling(true);
-    e.currentTarget.setPointerCapture(e.pointerId);
+    current.current.effectAge = reduced.current ? 2 : 0;
+    schedule.current();
   }
-  function movePull(e: PointerEvent<HTMLButtonElement>) {
+  function movePull(e: PointerEvent<HTMLDivElement>) {
     const grab = active.current;
     if (!grab || grab.id !== e.pointerId) return;
     const dx = e.clientX - grab.x, dy = e.clientY - grab.y;
@@ -351,12 +411,14 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
     current.current.progress = reduced.current ? grab.base : grab.base + clamp(grab.distance / grab.reach, 0, 1.25) * .62;
     schedule.current();
   }
-  function endPull(e: PointerEvent<HTMLButtonElement>, commit: boolean) {
+  function endPull(e: PointerEvent<HTMLDivElement>) {
     const grab = active.current;
     if (!grab || grab.id !== e.pointerId) return;
     const distance = Math.hypot(e.clientX - grab.x, e.clientY - grab.y);
-    const proceed = commit && (distance <= 5 || distance >= grab.reach);
-    go(grab.base + Number(proceed), proceed);
+    const proceed = e.type === "pointerup" && (distance <= 5 || distance >= grab.reach);
+    if (proceed && grab.base === 0) setPendingOnly(false);
+    go(grab.base + Number(proceed), proceed,
+      proceed && grab.base === 0 && todayNode ? { node: todayNode, week: targetWeek } : undefined);
   }
 
   const statusLabel = (status: YarnDay["status"]) => ({
@@ -401,7 +463,7 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
   }
   const recap = week.subjects.find(item => item.skill === recapSkill)!;
   const lastReview = recap.attempts.find(item => !item.purged_at);
-  const handleText = shown === "garden" ? tr("拖动或点击对照", "Drag or click to compare") : tr("拖动或点击展开", "Drag or click to expand");
+  const handleText = shown === "garden" ? tr("拖动打开周复盘", "Pull to review the week") : tr("拖动展开档案", "Pull to open the folio");
   const currentWeek = week.today >= week.weekStart && week.today <= week.weekEnd;
   const selectedDays = week.nodes.filter(item => item.skill === category && (!pendingOnly || item.pending));
   const axisDays = cap ? recap.days : week.nodes.filter(item => item.skill === category);
@@ -432,7 +494,17 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
   }}>
     <div className={styles.stage} ref={stageBox} tabIndex={0} role="group" aria-labelledby={label} data-backend={backend} data-pulling={pulling} data-room={room ?? undefined}
       data-focus-branch={focusBranch && gardening}
-      onPointerDown={beginCamera} onPointerMove={moveCamera} onPointerUp={endCamera} onPointerCancel={endCamera} onLostPointerCapture={endCamera}
+      onPointerDown={beginCamera}
+      onClickCapture={event => {
+        if (event.detail > 0 && (wasPinching.current || performance.now() < suppressTouchClickUntil.current)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onPointerMove={event => active.current?.id === event.pointerId ? movePull(event) : moveCamera(event)}
+      onPointerUp={event => active.current?.id === event.pointerId ? endPull(event) : endCamera(event)}
+      onPointerCancel={event => active.current?.id === event.pointerId ? endPull(event) : endCamera(event)}
+      onLostPointerCapture={event => active.current?.id === event.pointerId ? endPull(event) : endCamera(event)}
       onKeyDown={event => {
         if (event.target === event.currentTarget) {
           const directions: Record<string, [number, number]> = { ArrowLeft: [-.16,0], ArrowRight: [.16,0], ArrowUp: [0,-.12], ArrowDown: [0,.12] };
@@ -465,11 +537,17 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
         return <button type="button" key={site.id} hidden={!startView} className={styles.stationPin} data-status={detail?.overdue ? "overdue" : detail?.state} data-suggested={site.id === suggestion}
           ref={element => { pinNodes.current[id] = element; const point = projections.current[id]; if (element && point) project(id, point.x, point.y, point.visible); }}
           style={{ "--thread-color": yarnColors[i] ?? "#916351" } as CSSProperties} onClick={() => openRoom(site.id)}
-          title={detail?.title} onPointerEnter={event => { if (event.pointerType !== "touch") previewStation(site.id); }}
+          aria-label={studyRoomNames[site.id][lang]} title={detail?.title} onPointerEnter={event => { if (event.pointerType !== "touch") previewStation(site.id); }}
           onPointerLeave={() => previewStation(null)} onFocus={() => previewStation(site.id)} onBlur={() => previewStation(null)}>
-          <Icon size={16} aria-hidden="true" /><strong>{studyRoomNames[site.id][lang]}</strong><i aria-hidden="true" />
+          <Icon size={16} aria-hidden="true" /><strong>{studyRoomNames[site.id][lang]}</strong>
+          <b aria-hidden="true">{site.id === "vocabulary" ? tr("词汇","Words") : skillLabels[site.id][lang]}</b><i aria-hidden="true" />
         </button>;
       })}
+      {recommendationTitle && <button type="button" hidden={!startView} className={styles.folioCard}
+        ref={element => { pinNodes.current[55] = element; const point = projections.current[55]; if (element && point) project(55, point.x, point.y, point.visible); }}
+        onClick={() => { setPendingOnly(false); go(1, true, todayNode ? { node: todayNode, week: targetWeek } : undefined); }}>
+        <span>{tr("定位当前任务", "Locate the next task")}</span><strong>{recommendationTitle}</strong>
+      </button>}
       {week.nodes.map((item, i) => {
         const Icon = icons[Math.floor(i / 7)];
         return <button key={i} type="button" className={styles.pin} hidden={!gardening || (pendingOnly && !item.pending)} data-branch={item.skill === category} data-status={item.status}
@@ -497,12 +575,12 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
           onClick={() => { onSubject(skill); revealDetails(); }}><Icon size={15} aria-hidden="true" /><span>{skillLabels[skill][lang]}</span><small>{activeDays}/{elapsedDays}</small></button>;
       })}
       <button ref={handle} type="button" hidden={cap || Boolean(room)} disabled={pending && !pulling} className={styles.handle}
-        onPointerDown={beginPull} onPointerMove={movePull} onPointerUp={event => endPull(event, true)}
-        onPointerCancel={event => endPull(event, false)} onLostPointerCapture={event => endPull(event, false)}
+        onPointerDown={beginPull} onDragStart={event => event.preventDefault()}
         onClick={event => {
           if (event.detail !== 0 || transition.current || target.current >= 2) return;
           stageBox.current?.focus({ preventScroll: true });
-          go(target.current + 1);
+          if (target.current === 0) setPendingOnly(false);
+          go(target.current + 1, true, target.current === 0 && todayNode ? { node: todayNode, week: targetWeek } : undefined);
         }}>
         <span><ArrowRight size={17} aria-hidden="true" /></span><strong>{handleText}</strong>
       </button>
@@ -511,7 +589,7 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       </button>}
     </div>
     <div className={styles.controls}>
-      {room ? <button type="button" className="text-action" onClick={closeRoom}><ArrowLeft size={15} />{roomOrigin === "garden" ? tr("返回原日期", "Return to date") : tr("返回学习地图", "Return to map")}</button>
+      {room ? <button type="button" className="text-action" onClick={closeRoom}><ArrowLeft size={15} />{roomOrigin === "garden" ? tr("返回原日期", "Return to date") : tr("返回备考档案", "Return to folio")}</button>
       : <div className={styles.phases} role="group" aria-label={tr("切换备考视图", "Choose study view")}>
         {phases.map((name, i) => <button type="button" key={name} aria-pressed={name === shown && !pending} onClick={() => go(i)}>{labels[i]}</button>)}
       </div>}
@@ -585,7 +663,9 @@ export function YarnMap({ lang, dark, stage, node, week, due, materials, onStage
       <div><CalendarDays size={20} /><h4>{tr("同周期学习对照", "Matched week comparison")}</h4></div>
       <p className={styles.comparisonKey}><span>{tr("彩色为所选周", "Colour: selected week")}</span><span>{tr("灰蓝为上周同期", "Blue-gray: prior comparison")}</span></p>
       <p>{range(week.weekStart, week.cutoff)} {tr("对照", "vs")} {range(week.previous.start, week.previous.end)}</p>
-      {week.submitted + week.completed === 0 && <p>{tr("所选时间还没有提交或任务完成记录。", "This period has no submissions or completed tasks yet.")}</p>}
+      {week.submitted + week.completed === 0 && <p>{tr("所选时间还没有提交或任务完成记录。", "This period has no submissions or completed tasks yet.")}{" "}
+        <button type="button" className="text-link" onClick={() => go(1)}>{tr("查看本周的学习安排", "View the study calendar")}</button>
+      </p>}
       <dl><div><dt>{tr("已提交", "Submissions")}</dt><dd>{week.submitted}</dd><small>{tr("较同期", "vs prior")} {delta(week.submitted, week.previous.submitted)}</small></div>
         <div><dt>{tr("练习分钟", "Minutes practised")}</dt><dd>{week.minutes}</dd><small>{tr("较同期", "vs prior")} {delta(week.minutes, week.previous.minutes)}</small></div>
         <div><dt>{tr("所选周完成任务", "Tasks complete")}</dt><dd>{week.completed}<span>/{week.planned}</span></dd></div></dl>
