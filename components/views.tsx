@@ -68,6 +68,8 @@ import { materialUnit } from "@/lib/micro-training";
 import { SpellingPractice } from "./spelling-practice";
 import { AttemptReviewPanel } from "./attempt-review";
 import { LearningInsights } from "./learning-insights";
+import { WeeklyBoard } from "./weekly-board";
+import { StudyWeek } from "./study-week";
 import { MaterialAnnotations, annotationError } from "./material-annotations";
 import { normalizeTerm, kindLabel } from "@/lib/review";
 import { Modal } from "./modal";
@@ -441,9 +443,10 @@ export function PlanView({ data, actions }: Props) {
   const taskLock = useRef(false);
 
   async function updateTask(task: StudyTask, patch: Partial<StudyTask>) {
-    if (taskLock.current || task.status === "done") return;
+    if (taskLock.current || task.status === "done") return false;
     taskLock.current = true;
     setSavingTask(task.id);
+    setPlanError("");
     try {
       if (actions.client) {
         const result = await actions.client.from("study_tasks").update(patch).eq("id", task.id).eq("owner_id", data.profile.id).eq("status", task.status).eq("planned_date", task.planned_date).select("*");
@@ -451,10 +454,17 @@ export function PlanView({ data, actions }: Props) {
         if (result.data?.[0] && actions.acceptTask) actions.acceptTask(result.data[0] as StudyTask);
         else {
           await actions.refresh();
-          if (!result.data?.length) actions.notify(t(lang, "任务已在其他页面变化，请查看最新状态。", "This task changed elsewhere. Check its latest status."));
+          if (!result.data?.length) {
+            actions.notify(t(lang, "任务已在其他页面变化，请查看最新状态。", "This task changed elsewhere. Check its latest status."));
+            return false;
+          }
         }
       } else await actions.upsert("study_tasks", "tasks", { ...task, ...patch });
-    } catch (error) { setPlanError(error instanceof Error ? error.message : t(lang, "任务未保存，请重试。", "Task was not saved. Retry.")); }
+      return true;
+    } catch (error) {
+      setPlanError(error instanceof Error ? error.message : t(lang, "任务未保存，请重试。", "Task was not saved. Retry."));
+      return false;
+    }
     finally { taskLock.current = false; setSavingTask(null); }
   }
 
@@ -531,7 +541,15 @@ export function PlanView({ data, actions }: Props) {
           {t(lang, "按当前表现重新安排", "Rebalance this week")}
         </button>
       </div>
-      <section className="card">
+      <WeeklyBoard tasks={current} week={week} today={localDate(new Date(), data.profile.timezone)} lang={lang}
+        busy={planBusy || !!savingTask} openTask={startTask}
+        moveTask={async (task, date) => {
+          const moved = await updateTask(task, { planned_date: date, week_start: week });
+          if (moved) actions.notify(t(lang, `已改期至 ${date}`, `Moved to ${date}`));
+          return moved;
+        }} />
+      <details className="card plan-detail">
+        <summary>{t(lang, "任务列表与状态", "Task list and statuses")}</summary>
         <div className="card-top">
           <h3>{t(lang, "本周任务", "This week's tasks")}</h3>
           <span className="muted small">
@@ -608,7 +626,7 @@ export function PlanView({ data, actions }: Props) {
             </p>
           </div>
         )}
-      </section>
+      </details>
       <section className="card">
         <h3>{t(lang, "添加自己的任务", "Add your own task")}</h3>
         <form className="inline-form" onSubmit={(event) => void addTask(event)}>
@@ -1908,7 +1926,10 @@ export function ProgressView({ data, actions }: Props) {
           </p>
         </div>
       </div>
-      <LearningInsights data={data} />
+      <StudyWeek data={data} today={localDate(new Date(), data.profile.timezone)} weekStart={startOfWeek(new Date(), data.profile.timezone)}
+        startTask={task => { const error = startStudyTask(task, data, actions); if (error) actions.notify(error); }}
+        openReview={actions.openReview} />
+      <LearningInsights data={data} openPractice={actions.openPractice} />
       {data.profile.track === "academic" && <section className="card"><div className="card-top">
         <h3>{t(lang, "模考记录", "Mock exam history")}</h3><button className="text-action" onClick={() => actions.openMock()}>{t(lang, "查看模考记录", "View mock exams")}</button>
       </div></section>}

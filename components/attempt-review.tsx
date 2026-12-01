@@ -12,9 +12,10 @@ import { isCorrectAnswer, isGradableQuestion, localDate, startOfWeek } from "@/l
 import type { Attempt, Question, WorkspaceData, VocabularyWord, StudyTask } from "@/lib/types";
 import type { VocabularySource, ReviewNote } from "@/lib/review";
 import type { ViewActions } from "./views";
-import { hasQuestionAnswer } from "@/lib/question-progress";
+import { hasQuestionAnswer, questionNumber } from "@/lib/question-progress";
 import { InlineMessage } from "./learning-ui";
 import { t } from "./workspace";
+import styles from "./study-visuals.module.css";
 export function AttemptReviewPanel({
   attempt,
   data,
@@ -32,6 +33,7 @@ export function AttemptReviewPanel({
     review = data.attemptReviews?.find((r) => r.id === attempt.id);
   const [resetTick, setResetTick] = useState(0);
   const [filter, setFilter] = useState<"priority" | "all">("priority");
+  const [selectedQuestion, setSelectedQuestion] = useState<string | null>(null);
   const [dirtyIds, setDirtyIds] = useState<string[]>([]);
   useEffect(() => {
     onDirty?.(dirtyIds.length > 0);
@@ -48,6 +50,7 @@ export function AttemptReviewPanel({
   useEffect(() => {
     if (focusQuestionId) {
       setFilter("all");
+      setSelectedQuestion(focusQuestionId);
       requestAnimationFrame(() =>
         document
           .getElementById(`review-${attempt.id}-${focusQuestionId}`)
@@ -73,6 +76,10 @@ export function AttemptReviewPanel({
     (q) =>
       filter === "all" || wrong.includes(q) || unanswered.includes(q) || review.flagged.includes(q.id) || !isGradableQuestion(q),
   );
+  const visibleIds = new Set(questions.map(question => question.id));
+  const selectedId = selectedQuestion && visibleIds.has(selectedQuestion) ? selectedQuestion : questions[0]?.id;
+  const unansweredIds = new Set(unanswered.map(question => question.id));
+  const wrongIds = new Set(wrong.map(question => question.id));
   return (
     <section className="review-workbench">
       <div className="card-top">
@@ -124,11 +131,35 @@ export function AttemptReviewPanel({
           "Review the version you submitted. Choose your own error reason; the original score stays unchanged.",
         )}
       </p>
+      {questions.length > 0 && <details className={styles.reviewMap} open>
+        <summary>{t(lang, "按题号定位复盘", "Find a question to review")} ({questions.length})</summary>
+        <nav className="question-buttons" aria-label={t(lang, "复盘题号", "Review question numbers")}>
+          {review.snapshot.questions.map((question, index) => {
+            if (!visibleIds.has(question.id)) return null;
+            const number = questionNumber(question, index);
+            const state = unansweredIds.has(question.id) ? "unanswered"
+              : wrongIds.has(question.id) ? "incorrect" : isGradableQuestion(question) ? "correct" : "unscored";
+            const status = {
+              unanswered: t(lang, "漏答", "Unanswered"), incorrect: t(lang, "答错", "Incorrect"),
+              correct: t(lang, "正确", "Correct"), unscored: t(lang, "未判分", "Unscored"),
+            }[state];
+            const flagged = review.flagged.includes(question.id);
+            return <button type="button" className={`question-jump ${selectedId === question.id ? "current" : ""}`} data-state={state} key={question.id}
+              aria-current={selectedId === question.id ? "step" : undefined} aria-controls={`review-${attempt.id}-${question.id}`}
+              aria-label={t(lang, `复盘第 ${number} 题，${status}${flagged ? "，已标记" : ""}`,
+                `Review question ${number}, ${status}${flagged ? ", flagged" : ""}`)}
+              onClick={() => {
+                setSelectedQuestion(question.id);
+              }}><span>{number}</span><small>{status}</small></button>;
+          })}
+        </nav>
+      </details>}
       {questions.length ? (
         questions.map((q) => (
           <QuestionReview
             key={`${resetTick}:${q.id}`}
             q={q}
+            visible={q.id === selectedId}
             review={review}
             attempt={attempt}
             data={data}
@@ -156,6 +187,7 @@ export function AttemptReviewPanel({
 }
 function QuestionReview({
   q,
+  visible,
   review,
   attempt,
   data,
@@ -163,6 +195,7 @@ function QuestionReview({
   onDirty,
 }: {
   q: Question;
+  visible: boolean;
   review: AttemptReview;
   attempt: Attempt;
   data: WorkspaceData;
@@ -189,7 +222,19 @@ function QuestionReview({
     [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
   const lock = useRef(false);
+  const original = useRef<HTMLDetailsElement>(null);
+  const originalCue = useRef<HTMLElement>(null);
+  const vocabularyForm = useRef<HTMLDetailsElement>(null);
+  const termField = useRef<HTMLInputElement>(null);
+  const [pickedWord, setPickedWord] = useState("");
+  function captureEvidenceSelection(element: HTMLElement) {
+    const selection = window.getSelection();
+    const text = selection?.toString().trim().replace(/\s+/g, " ") ?? "";
+    const inside = selection?.anchorNode && selection.focusNode && element.contains(selection.anchorNode) && element.contains(selection.focusNode);
+    setPickedWord(inside && text.length <= 160 ? text : "");
+  }
   const [audio, setAudio] = useState<string | null>(null);
+  useEffect(() => { if (!visible) setAudio(null); }, [visible]);
   const dirty =
     reason !== baseline.reason || note !== baseline.note;
   useEffect(() => {
@@ -203,9 +248,10 @@ function QuestionReview({
   useEffect(() => {
     dirtyCallback.current(dirty || !!term || !!definition || date !== scheduleBaseline.date || minutes !== scheduleBaseline.minutes);
   }, [dirty, term, definition, date, minutes, scheduleBaseline]);
-  const context = evidenceText(q, review.snapshot),
-    position =
-      review.snapshot.questions.findIndex((item) => item.id === q.id) + 1;
+  const context = evidenceText(q, review.snapshot);
+  const position = questionNumber(q, review.snapshot.questions.findIndex(item => item.id === q.id));
+  const originalLines = (review.snapshot.skill === "reading" ? review.snapshot.passage : review.snapshot.transcript).split("\n");
+  const cueLine = context ? originalLines.findIndex(line => line.includes(context)) : -1;
   const duplicates = [...new Map([...data.words, ...remoteWords].map(word => [word.id, word])).values()].filter(
     (w) => normalizeTerm(w.term) === normalizeTerm(term),
   );
@@ -327,6 +373,7 @@ function QuestionReview({
       }
     }
     setSavedWord(term.trim());
+    setPickedWord("");
     setTerm("");
     setDefinition("");
     setMergeId("");
@@ -398,7 +445,7 @@ function QuestionReview({
   const rawAnswer = attempt.answer_body?.[q.id] ?? "";
   const answered = hasQuestionAnswer(rawAnswer, q);
   return (
-    <article className="question-review" id={`review-${attempt.id}-${q.id}`}>
+    <article className={`question-review ${styles.reviewQuestion}`} id={`review-${attempt.id}-${q.id}`} tabIndex={-1} hidden={!visible}>
       <div className="card-top">
         <strong>
           {position}. {q.prompt}
@@ -424,13 +471,28 @@ function QuestionReview({
           {t(lang, `词数上限：${q.word_limit}`, `Word limit: ${q.word_limit}`)}
         </p>
       )}
+      <div className="route-review-compare">
+      <dl className="review-answers">
+        <div>
+          <dt>{t(lang, "你的答案", "Your answer")}</dt>
+          <dd>
+            {answered ? rawAnswer : t(lang, "未作答", "Unanswered")}
+          </dd>
+        </div>
+        <div>
+          <dt>{t(lang, "可接受答案", "Accepted answers")}</dt>
+          <dd>{q.answers.join(" / ") || t(lang,"尚无参考答案，请先核对原题证据","No reference answer yet; check the source evidence")}</dd>
+        </div>
+      </dl>
+      <div>
       {context ? (
         <blockquote className="evidence-quote">
           <span>
             {t(lang, "原文证据", "Source evidence")}
             {q.evidence?.paragraph ? ` · ${q.evidence.paragraph}` : ""}
           </span>
-          {context}
+          <div tabIndex={0} onPointerUp={event => captureEvidenceSelection(event.currentTarget)}
+            onKeyUp={event => captureEvidenceSelection(event.currentTarget)}>{context}</div>
         </blockquote>
       ) : (
         <p className="muted small">
@@ -441,23 +503,33 @@ function QuestionReview({
           )}
         </p>
       )}
-      <details>
+      {pickedWord && <button type="button" className="text-action" disabled={busy}
+        onClick={() => {
+          if (term.trim() && term.trim() !== pickedWord && !window.confirm(t(lang, "用选中的词替换当前输入？", "Replace the current term with the selection?"))) return;
+          setTerm(pickedWord);
+          setMergeId("");
+          if (vocabularyForm.current) vocabularyForm.current.open = true;
+          termField.current?.focus();
+        }}>{t(lang, "用选中文字填词卡", "Use selected text in a word card")}</button>}
+      {cueLine >= 0 && <button type="button" className="text-action" onClick={() => {
+        if (original.current) original.current.open = true;
+        originalCue.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+        originalCue.current?.focus({ preventScroll: true });
+      }}>{t(lang, "在原文中定位证据", "Locate evidence in the original")}</button>}
+      </div>
+      </div>
+      <details ref={original}>
         <summary>
           {t(lang, "查看当时的原文 / 文字稿", "Original passage / transcript")}
         </summary>
         {savedWord && <p role="status">✓ {savedWord} · {t(lang,"已关联此题原文证据","Linked to this question's evidence")} <button className="text-link" onClick={()=> (actions.openVocabularyReview ?? (()=>actions.setView("vocabulary")))()}>{t(lang,"查看词卡","View word cards")}</button></p>}
         <div className="snapshot-original">
-          {(review.snapshot.skill === "reading"
-            ? review.snapshot.passage
-            : review.snapshot.transcript
-          )
-            .split("\n")
-            .map((p, i) => (
+          {originalLines.map((p, i) => (
               <p key={i}>
                 {context && p.includes(context) ? (
                   <>
                     {p.slice(0, p.indexOf(context))}
-                    <mark>{context}</mark>
+                    <mark ref={i === cueLine ? originalCue : undefined} tabIndex={i === cueLine ? -1 : undefined}>{context}</mark>
                     {p.slice(p.indexOf(context) + context.length)}
                   </>
                 ) : (
@@ -499,18 +571,7 @@ function QuestionReview({
             )}
           </div>
         )}
-      <dl className="review-answers">
-        <div>
-          <dt>{t(lang, "你的答案", "Your answer")}</dt>
-          <dd>
-            {answered ? rawAnswer : t(lang, "未作答", "Unanswered")}
-          </dd>
-        </div>
-        <div>
-          <dt>{t(lang, "可接受答案", "Accepted answers")}</dt>
-          <dd>{q.answers.join(" / ") || t(lang,"尚无参考答案，请先核对原题证据","No reference answer yet; check the source evidence")}</dd>
-        </div>
-      </dl>
+
 
       <div className="form-grid review-note">
         <label>
@@ -586,7 +647,7 @@ function QuestionReview({
           }}>{t(lang, "保留我的输入并保存", "Save my input")}</button>
         </div>
       </section>}
-      <details className="review-next">
+      <details className="review-next" ref={vocabularyForm}>
         <summary>
           {t(lang, "下一步：词汇与复习", "Next: vocabulary & review")}
         </summary>
@@ -602,6 +663,7 @@ function QuestionReview({
             <label>
               {t(lang, "加入词表", "Add a word")}
               <input
+                ref={termField}
                 required
                 maxLength={160}
                 disabled={busy}

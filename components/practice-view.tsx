@@ -35,6 +35,9 @@ import {
 } from "@/lib/practice-sessions";
 import { useWritingDraft } from "./use-writing-draft";
 import { AnnotatedResponse } from "./annotated-response";
+import { ListeningPlayer } from "./listening-player";
+import { RecordLevel } from "./record-level";
+import { WritingPress } from "./writing-press";
 import { apiFetch } from "@/lib/supabase";
 import { snapshotMaterial } from "@/lib/review";
 import { isCorrectAnswer, isGradableQuestion, skillLabels } from "@/lib/study";
@@ -129,6 +132,7 @@ export function PracticeView({
   const [elapsed, setElapsed] = useState(0);
   const recorder = useRef<MediaRecorder | null>(null);
   const stream = useRef<MediaStream | null>(null);
+  const essayEditor = useRef<HTMLTextAreaElement>(null);
   const chunks = useRef<Blob[]>([]);
   const lastWarning = useRef<number | null>(null);
   const submissionLock = useRef(false);
@@ -1575,7 +1579,21 @@ export function PracticeView({
                     ))}
                   </details>
                 )}
+                {writingText.trim() && <nav className="route-paragraphs" aria-label={t(lang, "写作段落", "Writing paragraphs")}>
+                  {Array.from(writingText.matchAll(/[^\r\n]+/g)).filter(match => match[0].trim()).map((match, index) =>
+                    <button type="button" key={match.index} className="button secondary small" disabled={!draft.ready || busy || finished}
+                      onClick={() => {
+                        const editor = essayEditor.current;
+                        if (!editor) return;
+                        editor.focus({ preventScroll: true });
+                        editor.setSelectionRange(match.index, match.index + match[0].length);
+                        editor.scrollTop = Math.max(0, editor.scrollHeight * match.index / editor.value.length - editor.clientHeight / 3);
+                      }}>{t(lang, `第 ${index + 1} 段`, `Paragraph ${index + 1}`)}</button>)}
+                </nav>}
+                <WritingPress key={selected.id} body={writingText} edit={draft.edit}
+                  disabled={!draft.ready || busy || finished} lang={lang} />
                 <textarea
+                  ref={essayEditor}
                   className="essay-input"
                   disabled={!draft.ready || busy || finished}
                   value={writingText}
@@ -1645,6 +1663,7 @@ export function PracticeView({
                         ? t(lang, "录音已完成", "Recording ready")
                         : t(lang, "准备开始", "Ready when you are")}
                   </strong>
+                  {recording && stream.current && <RecordLevel stream={stream.current} />}
                   <div className="button-row">
                     {recording ? (
                       <button
@@ -1667,13 +1686,7 @@ export function PracticeView({
                       </button>
                     )}
                   </div>
-                  {recordedUrl && (
-                    <audio
-                      controls
-                      src={recordedUrl}
-                      className="audio-player"
-                    />
-                  )}
+                  {recordedUrl && <ListeningPlayer src={recordedUrl} language={lang} recordedDuration={recordedSeconds} />}
                 </div>
                 <label className="switch-row">
                   <span>

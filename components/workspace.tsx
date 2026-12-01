@@ -511,7 +511,7 @@ export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
   }, []);
 
   function navigate(next: View, afterGuard?: () => void, location: WorkspaceLocation = { view: next }) {
-    if (next === view && !afterGuard) return;
+    if (next === view && !afterGuard && (next !== "today" || workspaceHash(route) === workspaceHash(location))) return;
     void (async () => {
       if (
         (view === "practice" || view === "progress" || view === "vocabulary") &&
@@ -754,7 +754,7 @@ export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
   }
 
   return (
-    <div className="app-shell">
+    <div className="app-shell route-workspace" data-view={view}>
       <aside className="sidebar">
         <div className="brand">
           <Image
@@ -769,17 +769,17 @@ export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
             <small>{t(lang, "雅思备考工作台", "IELTS workspace")}</small>
           </div>
         </div>
-        <div className="sidebar-label">{t(lang, "工作区", "WORKSPACE")}</div>
         <nav
           className="side-nav"
           aria-label={t(lang, "主导航", "Main navigation")}
         >
-          {nav.map((item) => {
+          {nav.filter(item => ["today", "practice", "vocabulary", "plan", "progress"].includes(item.id)).map((item) => {
             const Icon = item.icon;
             return (
               <button
                 key={item.id}
                 className={`nav-item ${view === item.id ? "active" : ""}`}
+                aria-current={view === item.id ? "page" : undefined}
                 onClick={() => navigate(item.id)}
               >
                 <Icon size={19} strokeWidth={1.8} />
@@ -790,15 +790,36 @@ export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
               </button>
             );
           })}
-          {profile.role === "admin" && (
-            <button
-              className={`nav-item ${view === "admin" ? "active" : ""}`}
-              onClick={() => navigate("admin")}
-            >
-              <ShieldCheck size={19} strokeWidth={1.8} />
-              <span>{t(lang, "管理", "Admin")}</span>
-            </button>
-          )}
+          <details className="route-nav-more"
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+            onKeyDown={event => {
+              if (event.key !== "Escape") return;
+              event.currentTarget.open = false;
+              event.currentTarget.querySelector("summary")?.focus();
+            }}>
+            <summary className={`nav-item ${["library", "methods", "settings", "admin"].includes(view) ? "active" : ""}`}>
+              <Settings2 size={17} aria-hidden="true" /><span>{t(lang, "更多", "More")}</span>
+            </summary>
+            <div className="route-nav-menu">
+              {nav.filter(item => ["library", "methods", "settings"].includes(item.id)).map(item => {
+                const Icon = item.icon;
+                return <button key={item.id} type="button" className="nav-item" aria-current={view === item.id ? "page" : undefined}
+                  onClick={event => {
+                    const menu = event.currentTarget.closest("details");
+                    menu?.querySelector("summary")?.focus();
+                    if (menu) menu.open = false;
+                    navigate(item.id);
+                  }}><Icon size={17} aria-hidden="true" />{t(lang, item.zh, item.en)}</button>;
+              })}
+              {profile.role === "admin" && <button type="button" className="nav-item" aria-current={view === "admin" ? "page" : undefined}
+                onClick={event => {
+                  const menu = event.currentTarget.closest("details");
+                  menu?.querySelector("summary")?.focus();
+                  if (menu) menu.open = false;
+                  navigate("admin");
+                }}><ShieldCheck size={17} aria-hidden="true" />{t(lang, "管理", "Admin")}</button>}
+            </div>
+          </details>
         </nav>
         <div className="sidebar-bottom">
           <small className="muted">JiawenLex v{APP_VERSION}</small>
@@ -892,7 +913,8 @@ export function Workspace({ guestDemo = false }: { guestDemo?: boolean }) {
               )}
             </div>
           )}
-          {view === "today" && <TodayView data={{ ...data, localWritingDrafts }} actions={actions} />}
+          {view === "today" && <TodayView key={data.profile.id} data={{ ...data, localWritingDrafts }} actions={actions} route={route} navigationRevision={restoreKey}
+            onLocation={(location, replace) => replace ? writeRoute(location, true) : navigate("today", undefined, location)} />}
           {view === "practice" && (
             <PracticeView
               key={restoreKey}

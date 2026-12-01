@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { ChevronRight, CircleAlert, FileAudio, Flag, Send } from "lucide-react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isCorrectAnswer, isGradableQuestion } from "@/lib/study";
@@ -7,6 +7,7 @@ import type { Language, Material, Question } from "@/lib/types";
 import { sessionHasStarted, type PracticeSessionState } from "@/lib/practice-sessions";
 import { apiFetch } from "@/lib/supabase";
 import { hasQuestionAnswer, questionNumber as displayedQuestionNumber } from "@/lib/question-progress";
+import { evidenceText, snapshotMaterial } from "@/lib/review";
 import { QuestionNavigation } from "./question-navigation";
 import { ListeningPlayer } from "./listening-player";
 import { Modal } from "./modal";
@@ -40,6 +41,23 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
   const [reportExplanation, setReportExplanation] = useState("");
   const [removeAnswers, setRemoveAnswers] = useState(false);
   const [reportBusy, setReportBusy] = useState(false);
+  const [sourceCue, setSourceCue] = useState<{ material: string; text: string } | null>(null);
+  const [passageShare, setPassageShare] = useState(53);
+  const split = useRef<HTMLDivElement>(null);
+  const sizePassage = (value: number) => setPassageShare(Math.round(Math.min(66, Math.max(34, value))));
+  function dragDivider(event: PointerEvent<HTMLButtonElement>) {
+    const frame = split.current?.getBoundingClientRect();
+    if (frame?.width) sizePassage((event.clientX - frame.left) / frame.width * 100);
+  }
+  const marker = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (sourceCue?.material !== material.id || mobilePane !== "passage") return;
+    const frame = requestAnimationFrame(() => {
+      marker.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+      marker.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [sourceCue, mobilePane, material.id]);
   useEffect(() => {
     if (!ready || mobilePane !== "questions") return;
     const frame = requestAnimationFrame(() => {
@@ -48,6 +66,10 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
     return () => cancelAnimationFrame(frame);
   }, [ready, material.id]);
   const questions = material.questions, missing = questions.filter((q) => !hasQuestionAnswer(answers[q.id], q));
+  const original = material.skill === "reading" ? material.passage : material.transcript;
+  const cue = sourceCue?.material === material.id ? sourceCue.text : "";
+  const cueOffset = cue ? original.indexOf(cue) : -1;
+  const snapshot = snapshotMaterial(material);
   const jump = (id: string) => {
     onPane("questions"); onState({ currentQuestionId: id, mobilePane: "questions" });
     requestAnimationFrame(() => {
@@ -106,19 +128,37 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
     } finally { setReportBusy(false); }
   }
   return <>
-    <QuestionNavigation questions={questions} answers={answers} flagged={state.flagged} current={state.currentQuestionId} lang={lang} onJump={jump} />
+    <QuestionNavigation key={material.id} questions={questions} answers={answers} flagged={state.flagged} current={state.currentQuestionId} lang={lang} onJump={jump} />
     <div className="mobile-pane-tabs"><button className={mobilePane === "passage" ? "active" : ""} onClick={() => switchPane("passage")}>{t(lang, material.skill === "reading" ? "文章" : "音频与文字稿", material.skill === "reading" ? "Passage" : "Audio & transcript")}</button><button className={mobilePane === "questions" ? "active" : ""} onClick={() => switchPane("questions")}>{t(lang, "题目", "Questions")}</button></div>
-    <div className="reading-grid">
+    <div className={`reading-grid town-reading-bench ${material.skill === "reading" ? "town-reading-split" : ""}`} ref={split}
+      style={{ "--town-passage-share": `${passageShare}%` } as CSSProperties}>
       <section className={`card passage-pane mobile-${mobilePane}`} aria-label={t(lang, "阅读材料或听力文字稿", "Passage or transcript")}>
-        {material.skill === "listening" && !material.tags.includes("listening-text") && <>{audioUrl ? <ListeningPlayer src={audioUrl} language={lang} onStatus={onAudioStatus} onRetry={onAudioRetry}/> : <div className="audio-empty"><FileAudio size={20} />{t(lang, "这组听力还没有音频附件", "This set has no audio attachment")}</div>}<button className="text-action" disabled={!material.transcript.trim() || (state.mode === "timed" && !finished)} onClick={onTranscript}>{transcriptOpen ? t(lang, "隐藏文字稿", "Hide transcript") : t(lang, "显示文字稿", "Show transcript")}<ChevronRight size={16} /></button>{!material.transcript.trim()&&<p className="muted small">{t(lang,"尚无核验过的文字稿，请依据配套录音作答。","No reviewed transcript is available. Answer from the supplied recording.")}</p>}{state.mode === "timed" && !finished && <p className="muted small">{t(lang, "计时练习提交后开放文字稿。", "The transcript unlocks after timed practice is submitted.")}</p>}</>}
+        {material.skill === "listening" && !material.tags.includes("listening-text") && <>{audioUrl ? <ListeningPlayer src={audioUrl} language={lang} onStatus={onAudioStatus} onRetry={onAudioRetry}
+          segments={state.mode === "practice" || finished ? material.audio_segments : undefined}
+          allowRange={state.mode === "practice" || finished} /> : <div className="audio-empty"><FileAudio size={20} />{t(lang, "这组听力还没有音频附件", "This set has no audio attachment")}</div>}<button className="text-action" disabled={!material.transcript.trim() || (state.mode === "timed" && !finished)} onClick={onTranscript}>{transcriptOpen ? t(lang, "隐藏文字稿", "Hide transcript") : t(lang, "显示文字稿", "Show transcript")}<ChevronRight size={16} /></button>{!material.transcript.trim()&&<p className="muted small">{t(lang,"尚无核验过的文字稿，请依据配套录音作答。","No reviewed transcript is available. Answer from the supplied recording.")}</p>}{state.mode === "timed" && !finished && <p className="muted small">{t(lang, "计时练习提交后开放文字稿。", "The transcript unlocks after timed practice is submitted.")}</p>}</>}
         {material.tags.includes("listening-text") && <p className="notice info">{t(lang, "听力词汇文本训练 · 无配套音频，不是完整听力测试，成绩不计入听力正确率趋势。", "Listening vocabulary text practice · no audio. This is not a full listening test and does not affect listening accuracy trends.")}</p>}
-        {(material.skill === "reading" || transcriptOpen || material.tags.includes("listening-text")) && <div className="passage-text">{(material.skill === "reading" ? material.passage : material.transcript).split("\n").map((p, i) => <p key={i}>{p}</p>)}</div>}
+        {(material.skill === "reading" || transcriptOpen || material.tags.includes("listening-text")) && <div className="passage-text">
+          {cueOffset >= 0 ? <p className="route-marked-passage">{original.slice(0, cueOffset)}<mark className="route-evidence-mark" ref={marker} tabIndex={-1}>{cue}</mark>{original.slice(cueOffset + cue.length)}</p>
+            : original.split("\n").map((p, i) => <p key={i}>{p}</p>)}
+        </div>}
         {figureUrl && <img className="question-figure" src={figureUrl} alt={t(lang, "练习辅助图表", "Supporting figure for this exercise")} />}
       </section>
+      {material.skill === "reading" && <button type="button" className="town-paper-divider" role="separator"
+        aria-label={t(lang, "调整文章和题目的宽度", "Resize passage and questions")}
+        aria-orientation="vertical" aria-valuemin={34} aria-valuemax={66} aria-valuenow={passageShare}
+        aria-valuetext={t(lang, `文章占 ${passageShare}%`, `Passage ${passageShare}%`)}
+        onPointerDown={event => { if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId); }}
+        onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) dragDivider(event); }}
+        onKeyDown={event => {
+          const keys: Partial<Record<string, number>> = { ArrowLeft: passageShare - 2, ArrowRight: passageShare + 2, Home: 34, End: 66 };
+          const next = keys[event.key];
+          if (next !== undefined) { event.preventDefault(); sizePassage(next); }
+        }} />}
       <section className={`card questions-pane mobile-${mobilePane}`}>
         <div className="card-top"><h3>{t(lang, "题目", "Questions")}</h3><span className="muted small">{material.origin_kind && <span className="source-origin">{material.origin_kind === "source" ? t(lang, "资料原题", "Source question") : material.origin_kind === "adapted" ? t(lang, "改编练习", "Adapted exercise") : t(lang, "原题与改编", "Source and adapted")}</span>} {questions.length} {t(lang, "题", "questions")}</span></div>
         {questions.length ? questions.map((q, i) => {
           const shown = finished || (state.mode === "practice" && revealed.includes(q.id));
+          const evidence = shown ? evidenceText(q, snapshot) : null;
           const marked = state.flagged.includes(q.id);
           const origin = q.origin_kind ?? material.origin_kind;
           const questionNumber = displayedQuestionNumber(q, i);
@@ -131,6 +171,11 @@ export function QuestionPractice({ material, lang, state, answers, revealed, fin
               {state.mode === "practice" && !shown && <button className="text-link" disabled={cannotEdit} onClick={() => onReveal(q.id)}>{t(lang, "查看答案与解析", "Check answer")}</button>}
               {q.verification_level === "administrator_approved" && <p className="muted small">{t(lang, "管理员批准发布 · 原文与答案尚未逐页核验 · 暂不判分", "Administrator approved · source and answers await page review · unscored")}</p>}
               {shown && <div className={`answer-feedback ${isGradableQuestion(q) ? isCorrectAnswer(q, answers[q.id] ?? "") ? "correct" : "incorrect" : ""}`}><strong>{!isGradableQuestion(q) ? t(lang, "本题暂不自动判分", "This question is not automatically scored") : isCorrectAnswer(q, answers[q.id] ?? "") ? t(lang, "答对了", "Correct") : `${t(lang, "参考答案", "Accepted answer")}: ${q.answer_mode === "multi_choice" ? q.answers.join(" + ") : q.answers.join(" / ")}`}</strong>{q.verification_level === "administrator_approved" && q.answers.length > 0 && <p>{t(lang, "资料提供的答案（待核验）", "Source answer (awaiting review)")}: {q.answers.join(" / ")}</p>}{q.reference_answers?.length ? <p>{t(lang, "参考回答", "Sample response")}: {q.reference_answers.join(" / ")}</p> : null}<p>{q.explanation || (!isGradableQuestion(q) ? t(lang, "请对照原文和参考资料自行核验。", "Compare your answer with the source and review it yourself.") : "")}</p></div>}
+              {evidence && <button type="button" className="text-action" onClick={() => {
+                if (material.skill === "listening" && !transcriptOpen && !material.tags.includes("listening-text")) onTranscript();
+                onPane("passage");
+                setSourceCue({ material: material.id, text: evidence });
+              }}>{t(lang, "定位原文证据", "Find evidence in the original")}<ChevronRight size={16} /></button>}
             </div>
           </div>;
         }) : <p className="empty-text">{t(lang, "该题组还没有题目。", "No questions in this set yet.")}</p>}

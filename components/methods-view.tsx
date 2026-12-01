@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/supabase";
 import type { WorkspaceData } from "@/lib/types";
 import type { ViewActions } from "./views";
+import { StudyMethodLab } from "./study-method-lab";
 import { t } from "./workspace";
 
 type Guide = { id: string; title: string; category: string; body: string; skill_tags: string[] };
@@ -21,7 +22,8 @@ export function MethodsView({data,actions}:{data:WorkspaceData;actions:ViewActio
   // Source titles may contain complete or truncated Markdown links. Render only
   // the readable label, keeping the stored title and source evidence intact.
   const readableTitle=(title:string)=>title.replace(/\[([^\]]+)\]\(https?:\/\/[^)]*\)/g,"$1").replace(/\[([^\]]+)\]\(https?:\/\/.*?(?= · 笔记 \d+$|$)/g,"$1");
-  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">STUDY GUIDES</span><h2>{t(lang,"备考方法","Study guides")}</h2><p>{t(lang,"把计划、方法与技巧放在一起阅读。这里的内容不作答、不判分。","Read plans, methods and strategies here, without answers or scores.")}</p></div></div>
+  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">STUDY GUIDES</span><h2>{t(lang,"备考方法","Study guides")}</h2><p>{t(lang,"试一道方法演练，或按科目查找备考笔记。","Try a short strategy example or find study guides by skill.")}</p></div></div>
+    <StudyMethodLab lang={lang} openPractice={actions.openPractice} />
     <div className="library-tabs"><button aria-pressed={!category} className={!category?"active":""} onClick={()=>{setCategory("");setPage(1);setOpened(null);}}>{t(lang,"全部","All")}</button>{categories.map((key,i)=><button key={key} aria-pressed={category===key} className={category===key?"active":""} onClick={()=>{setCategory(key);setPage(1);setOpened(null);}}>{t(lang,labels[i],["Plans","Writing methods","Strategies","Patterns","Grammar"][i])}</button>)}</div>
     <label>{t(lang,"搜索标题与内容","Search titles and content")}<input value={search} onChange={e=>{setSearch(e.target.value);setPage(1);setOpened(null);}}/></label>
     <label>{t(lang,"适用科目","Subject")}<select value={skill} onChange={e=>{setSkill(e.target.value);setPage(1);setOpened(null);}}><option value="">{t(lang,"全部科目","All subjects")}</option>{["reading","listening","writing","speaking"].map((key,i)=><option key={key} value={key}>{t(lang,["阅读","听力","写作","口语"][i],key)}</option>)}</select></label>

@@ -1,17 +1,16 @@
 import type { WorkspaceData } from "./types";
 import { demoMockPapers } from "./demo-mock";
+import { localDate, startOfWeek } from "./study";
 import mockContent from "./demo-mock-content.json" with { type: "json" };
-
-const now = new Date();
-const iso = now.toISOString();
-const today = iso.slice(0, 10);
-const monday = new Date(now);
-monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-const week = monday.toISOString().slice(0, 10);
 
 export const DEMO_USER = "demo-user";
 
 export function initialDemoData(guest = false): WorkspaceData {
+  const now = new Date();
+  const iso = now.toISOString();
+  const timezone = "Asia/Shanghai";
+  const today = localDate(now, timezone);
+  const week = startOfWeek(now, timezone);
   const listening = demoMockPapers[0].stages[0].parts[0];
   const data: WorkspaceData = {
     profile: {
@@ -19,7 +18,7 @@ export function initialDemoData(guest = false): WorkspaceData {
       goal_overall: 7.5, goal_listening: null, goal_reading: null, goal_writing: null,
       goal_speaking: null, target_date: "2027-02-28", weekly_hours: 10,
       language: "zh", theme: "light", reminder_on: false, reminder_time: "20:00",
-      timezone: "Asia/Shanghai", ai_enabled: false, monthly_budget_cny: null,
+      timezone, ai_enabled: false, monthly_budget_cny: null,
     },
     tasks: [
       { id: "task-1", owner_id: DEMO_USER, week_start: week, planned_date: today, skill: "reading", title: "完成一组阅读练习", minutes: 45, status: "todo", source: "rule", rationale: "本周保持阅读练习频率", material_id: "sample-reading", created_at: iso },
@@ -32,8 +31,8 @@ export function initialDemoData(guest = false): WorkspaceData {
         title: "城市里的社区花园", skill: "reading", track: "academic", question_type: "信息定位",
         prompt: "Read the passage and answer the questions.", passage: "Community gardens are shared spaces where residents grow plants together. In many cities, unused plots of land have been turned into gardens. Volunteers usually organise planting schedules and maintain pathways. Some gardens donate part of their harvest to local food banks. Researchers have also observed that these spaces can help neighbours meet and exchange practical knowledge. However, access to water and long-term permission to use the land remain common challenges.",
         transcript: "", questions: [
-          { id: "q1", type: "short", prompt: "Who usually organises planting schedules?", answers: ["volunteers"], explanation: "The passage states that volunteers usually organise planting schedules." },
-          { id: "q2", type: "short", prompt: "Where is part of the harvest sometimes donated?", answers: ["local food banks", "food banks"], explanation: "Some gardens donate part of their harvest to local food banks." },
+          { id: "q1", type: "short", prompt: "Who usually organises planting schedules?", answers: ["volunteers"], explanation: "The passage states that volunteers usually organise planting schedules.", evidence: { quote: "Volunteers usually organise planting schedules and maintain pathways." } },
+          { id: "q2", type: "short", prompt: "Where is part of the harvest sometimes donated?", answers: ["local food banks", "food banks"], explanation: "Some gardens donate part of their harvest to local food banks.", evidence: { quote: "Some gardens donate part of their harvest to local food banks." } },
           { id: "q3", type: "short", prompt: "Name one common challenge mentioned.", answers: ["access to water", "water", "permission to use the land", "long-term permission to use the land"], explanation: "The final sentence names water access and long-term land permission." },
         ],
         tags: ["环境", "城市"], source_title: "JiawenLex 自创示例", source_url: "",

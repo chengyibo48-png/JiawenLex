@@ -1,5 +1,5 @@
 {
-  "release": "2026-11-28-v1.6.1",
+  "release": "2026-12-01-v1.6.2",
   "brandVersion": "08786b3988a2",
   "features": [
     "practice-sessions",
@@ -12,8 +12,9 @@
     "speaking-mock-exam",
     "task-linked-resume",
     "independent-mock-draft-copies",
-    "guest-demo"
+    "guest-demo",
+    "unified-study-map"
   ],
-  "version": "1.6.1",
-  "releasedAt": "2026-11-28"
+  "version": "1.6.2",
+  "releasedAt": "2026-12-01"
 }
